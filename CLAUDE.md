@@ -2,6 +2,8 @@
 
 Family workbench (Go, server-rendered HTML). Architecture: `docs/arc42/`,
 decisions: `docs/arc42/09-architecture-decisions.md`. Open points: `OPEN.md`.
+Domain language: `docs/arc42/12-glossary.md` — use its terms in UI, code,
+docs and issues; a new term or a conflict goes there in the same change.
 
 ## Non-negotiables
 
