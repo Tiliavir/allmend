@@ -10,7 +10,7 @@ issues and conversations, and nothing else for the same thing.
 
 ```mermaid
 flowchart LR
-  Konto -->|has Zugriff on| Modul
+  Konto[Benutzerkonto] -->|has Zugriff on| Modul
   Modul -->|has one| Datenbereich
   Konto -->|is Eigentümer of| Daten[owned data]
   Admin -.->|is a| Konto
@@ -29,9 +29,10 @@ A self-contained area of Allmend with its own data and pages, e.g. **Velo**
 or **Ausgaben**. An **Admin** grants **Zugriff** per module.
 _Avoid_: app, plugin, feature, tool
 
-**Konto** (account):
+**Benutzerkonto** (account), short **Konto**:
 A person using Allmend, with a status *eingeladen*, *aktiv* or *gesperrt*.
-_Avoid_: user, Benutzer, Nutzer, Profil; *Konto* for a bank account (see **Anlage**)
+Say *Konto* only where it is clear that a person is meant, not a **Bankkonto**.
+_Avoid_: user, Benutzer, Nutzer, Profil
 
 **Admin**:
 A **Konto** that manages Konten, **Zugriff**, **Links** and the **Startseite**.
@@ -192,9 +193,14 @@ The owner's private wealth overview.
 _Avoid_: Portfolio (for the module), Vermögen (for the module), money
 
 **Anlage** (asset):
-A manually maintained position with a kind: *Konto* (bank account),
-*Bauspar*, *Vorsorge* (pension) or *Sachwert* (tangible asset).
-_Avoid_: account, Konto (alone, see **Konto**)
+A manually maintained position with a kind: **Bankkonto**, *Bauspar*,
+*Vorsorge* (pension) or *Sachwert* (tangible asset).
+_Avoid_: account, position
+
+**Bankkonto** (bank account), short **Konto**:
+An **Anlage** held at a bank. Say *Konto* only where it is clear that no
+**Benutzerkonto** is meant, e.g. within **Finanzen**.
+_Avoid_: account (alone), Girokonto, Sparkonto (for the kind)
 
 **Wertpapier** (security):
 A traded instrument with a symbol whose prices are fetched.
@@ -340,18 +346,14 @@ _Avoid_: bomb, trap
 Places where code or UI does not follow this glossary yet. Decide, then fix
 the code or this chapter.
 
-1. **Konto** is overloaded: a person in Allmend and a bank-account **Anlage**
-   (Finanzen text "ohne Konten und Vorsorge"; "Konten" is also the admin page
-   for people). Proposal: keep *Konto* for the person,
-   show the Anlage kind as "Bankkonto".
-2. **Reise** is `places.List` in code. Proposal: rename the type to `Trip`.
-3. **Heatmap** names two things: Velo's calendar of riding days and Orte's
+1. **Reise** is `places.List` in code. Proposal: rename the type to `Trip`.
+2. **Heatmap** names two things: Velo's calendar of riding days and Orte's
    **Karte**. Proposal: Velo's is "Fahrtage" (its UI heading), Orte's is
    **Karte**.
-4. **Year** is three types: `commute.Year` (**Arbeitsweg-Jahr**),
+3. **Year** is three types: `commute.Year` (**Arbeitsweg-Jahr**),
    `finanzen.Year` (**Jahresstand**) and Velo's year overview. Fine as Go
    names inside their package; in docs and talk always say the full term.
-5. **Share** is `ausgaben.Share` (**Anteil**) and `finanzen.Share` (part of a
-   **Zusammensetzung**). Same remark as 4.
-6. **Position** in Finanzen code is a row of the wealth overview (a **Bestand**
+4. **Share** is `ausgaben.Share` (**Anteil**) and `finanzen.Share` (part of a
+   **Zusammensetzung**). Same remark as 3.
+5. **Position** in Finanzen code is a row of the wealth overview (a **Bestand**
    or an **Anlage**). Proposal: keep it as a view term, not a domain term.
