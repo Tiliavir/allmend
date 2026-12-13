@@ -104,13 +104,13 @@ func (s *Server) agList(w http.ResponseWriter, r *http.Request, a account.Accoun
 }
 
 func (s *Server) agListPage(w http.ResponseWriter, r *http.Request, a account.Account, status int, d agListData, errMsg string) {
-	gs, err := s.Ausgaben.Repo.Groups(r.Context(), a.ID)
+	gs, err := s.Ausgaben.Groups(r.Context(), a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	for _, g := range gs {
-		people, _, err := s.agPeople(r, a, g)
+		people, _, err := s.agPeople(r, a, g.Group)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -119,12 +119,7 @@ func (s *Server) agListPage(w http.ResponseWriter, r *http.Request, a account.Ac
 		for _, p := range people {
 			names = append(names, p.Name)
 		}
-		news, err := s.agVisitAndNews(r, a, g.ID, false)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		d.Groups = append(d.Groups, agGroupItem{g, strings.Join(names, ", "), news.Len()})
+		d.Groups = append(d.Groups, agGroupItem{g.Group, strings.Join(names, ", "), g.News})
 	}
 	all, err := s.Accounts.Repo.List(r.Context())
 	if err != nil {
@@ -295,26 +290,11 @@ func agRowOf(e ausgaben.Entry, a account.Account, names map[string]string) agRow
 	return row
 }
 
-// agCurrencies lists the currencies of es, sorted.
-func agCurrencies(es []ausgaben.Entry) []string {
-	var out []string
-	for _, e := range es {
-		if !slices.Contains(out, e.Currency) {
-			out = append(out, e.Currency)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// agCurrencyFilter reads ?waehrung=; ok is false for a currency not in curs.
-func agCurrencyFilter(r *http.Request, curs []string) (string, bool) {
-	c := r.URL.Query().Get("waehrung")
-	return c, c == "" || slices.Contains(curs, c)
-}
-
 func (s *Server) agGroup(w http.ResponseWriter, r *http.Request, a account.Account) {
-	v, err := s.Ausgaben.Open(r.Context(), a, r.PathValue("g"))
+	v, err := s.Ausgaben.Open(r.Context(), a, r.PathValue("g"), ausgaben.GroupQuery{
+		Currency: r.URL.Query().Get("waehrung"),
+		Visit:    r.Header.Get(hdrBackground) == "", // the worker renewing its copy is no visit
+	})
 	if err != nil {
 		s.agErr(w, r, err)
 		return
@@ -324,28 +304,8 @@ func (s *Server) agGroup(w http.ResponseWriter, r *http.Request, a account.Accou
 		s.fail(w, r, err)
 		return
 	}
-	d := agGroupData{Group: v.Group, People: people, Empty: len(v.Entries) == 0, Currencies: agCurrencies(v.Entries)}
-	cur, ok := agCurrencyFilter(r, d.Currencies)
-	if !ok {
-		s.status(w, r, http.StatusNotFound)
-		return
-	}
-	news, err := s.agVisitAndNews(r, a, v.Group.ID, true)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	deleted, err := s.Ausgaben.Repo.Deleted(r.Context(), a.ID, v.Group.ID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	d.Deleted = len(deleted)
-	d.Currency = cur
+	d := agGroupData{Group: v.Group, People: people, Empty: v.Empty, Currencies: v.Currencies, Currency: v.Currency, Deleted: v.Deleted}
 	for _, b := range v.Balances {
-		if cur != "" && b.Currency != cur {
-			continue
-		}
 		ab := agBalance{Currency: b.Currency, Settled: b.Settled()}
 		for _, n := range b.Nets {
 			ab.Nets = append(ab.Nets, agNet{Name: names[n.AccountID], Me: n.AccountID == a.ID, Amount: n.Amount})
@@ -353,13 +313,11 @@ func (s *Server) agGroup(w http.ResponseWriter, r *http.Request, a account.Accou
 		d.Balances = append(d.Balances, ab)
 	}
 	for _, t := range v.Transfers {
-		if cur == "" || t.Currency == cur {
-			d.Transfers = append(d.Transfers, agTransfer{Transfer: t, FromName: names[t.From], ToName: names[t.To], Mine: t.From == a.ID})
-		}
+		d.Transfers = append(d.Transfers, agTransfer{Transfer: t, FromName: names[t.From], ToName: names[t.To], Mine: t.From == a.ID})
 	}
 	for _, x := range v.Recurrings {
-		rec := agRec{Recurring: x, Payer: names[x.PaidBy], For: agFor(x.Shares, names)}
-		if n, ok := news.Recurring(x.ID); ok {
+		rec := agRec{Recurring: x.Recurring, Payer: names[x.PaidBy], For: agFor(x.Shares, names)}
+		if n := x.News; n != nil {
 			rec.agMarks = agMarks{Mark: n.Mark, Who: s.agWho(n.By, n.At, names)}
 			if n.Mark == ausgaben.Changed {
 				rec.Diff = agRecurringDiff(v.Group, n.Fields, n.Old, n.Now, names)
@@ -367,46 +325,21 @@ func (s *Server) agGroup(w http.ResponseWriter, r *http.Request, a account.Accou
 		}
 		d.Recurrings = append(d.Recurrings, rec)
 	}
-	for _, n := range news.Recurrings { // ended since the last visit
-		if n.Mark == ausgaben.Deleted {
-			d.Recurrings = append(d.Recurrings, agRec{Recurring: n.Now, Payer: names[n.Now.PaidBy], For: agFor(n.Now.Shares, names),
-				agMarks: agMarks{Mark: n.Mark, Who: s.agWho(n.By, n.At, names)}})
-		}
+	for _, x := range v.Rows {
+		d.Rows = append(d.Rows, s.agMarkedRow(x, a, v.Group, names))
 	}
-	open, settled := ausgaben.SplitSettled(v.Entries)
-	isOpen := map[string]bool{}
-	for _, e := range open {
-		isOpen[e.ID] = true
-		if cur == "" || e.Currency == cur {
-			d.Rows = append(d.Rows, s.agMarkedRow(e, a, v.Group, news, names))
-		}
-	}
-	// Entries deleted since the last visit stay in the list, struck through.
-	for _, n := range news.Entries {
-		if n.Mark == ausgaben.Deleted && (cur == "" || n.Now.Currency == cur) {
-			row := agRowOf(n.Now, a, names)
-			row.agMarks = s.agEntryMarks(v.Group, n, names)
-			i := slices.IndexFunc(d.Rows, func(x agRow) bool { return x.Date < n.Now.Date })
-			if i < 0 {
-				i = len(d.Rows)
-			}
-			d.Rows = slices.Insert(d.Rows, i, row)
-		}
-	}
-	d.Hint = s.agHintOf(a, v.Group, news, cur, isOpen, names)
-	for _, st := range settled {
-		if cur == "" || st.Currency == cur {
-			d.Settled = append(d.Settled, agSettled{Settled: st})
-		}
+	d.Hint = s.agHintOf(a, v, names)
+	for _, st := range v.Settled {
+		d.Settled = append(d.Settled, agSettled{Settled: st})
 	}
 	s.agPage(w, r, http.StatusOK, "group", v.Group.Name, "", d)
 }
 
-// agMarkedRow is agRowOf with the marks of news.
-func (s *Server) agMarkedRow(e ausgaben.Entry, a account.Account, g ausgaben.Group, news ausgaben.News, names map[string]string) agRow {
-	row := agRowOf(e, a, names)
-	if n, ok := news.Entry(e.ID); ok {
-		row.agMarks = s.agEntryMarks(g, n, names)
+// agMarkedRow is agRowOf with the marks of the row's news.
+func (s *Server) agMarkedRow(x ausgaben.Row, a account.Account, g ausgaben.Group, names map[string]string) agRow {
+	row := agRowOf(x.Entry, a, names)
+	if x.News != nil {
+		row.agMarks = s.agEntryMarks(g, *x.News, names)
 	}
 	return row
 }
@@ -429,7 +362,15 @@ type agArchiveData struct {
 // point) or the deleted ones (?zeigen=geloescht, read-only, kept for good),
 // filtered by currency and year.
 func (s *Server) agArchive(w http.ResponseWriter, r *http.Request, a account.Account) {
-	v, err := s.Ausgaben.Open(r.Context(), a, r.PathValue("g"))
+	q := r.URL.Query()
+	show := q.Get("zeigen")
+	if show != "" && show != "geloescht" {
+		s.status(w, r, http.StatusNotFound)
+		return
+	}
+	v, err := s.Ausgaben.Archive(r.Context(), a, r.PathValue("g"), ausgaben.ArchiveQuery{
+		Deleted: show == "geloescht", Currency: q.Get("waehrung"), Year: q.Get("jahr"),
+	})
 	if err != nil {
 		s.agErr(w, r, err)
 		return
@@ -439,69 +380,20 @@ func (s *Server) agArchive(w http.ResponseWriter, r *http.Request, a account.Acc
 		s.fail(w, r, err)
 		return
 	}
-	news, err := s.agVisitAndNews(r, a, v.Group.ID, false)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	deleted, err := s.Ausgaben.Repo.Deleted(r.Context(), a.ID, v.Group.ID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	open, _ := ausgaben.SplitSettled(v.Entries)
-	isOpen := map[string]bool{}
-	for _, e := range open {
-		isOpen[e.ID] = true
-	}
-	var done []ausgaben.Entry
-	for _, e := range v.Entries {
-		if !isOpen[e.ID] {
-			done = append(done, e)
+	d := agArchiveData{Group: v.Group, Show: show, Currencies: v.Currencies, Currency: v.Currency, Years: v.Years, Year: v.Year,
+		Settled: v.HasSettled, Deleted: v.Deleted}
+	for _, x := range v.Rows {
+		row := agRowOf(x.Entry, a, names)
+		switch {
+		case v.ShowDeleted:
+			row.agMarks = agMarks{Mark: ausgaben.Deleted, Who: s.agWho(x.News.By, x.News.At, names)}
+		case x.News != nil:
+			row.agMarks = s.agEntryMarks(v.Group, *x.News, names)
 		}
-	}
-	d := agArchiveData{Group: v.Group, Show: r.URL.Query().Get("zeigen"), Settled: len(done) > 0, Deleted: len(deleted)}
-	gone := map[string]ausgaben.EntryVersion{}
-	switch d.Show {
-	case "":
-	case "geloescht":
-		done = done[:0]
-		for _, x := range deleted {
-			done = append(done, x.Entry)
-			gone[x.ID] = x
-		}
-	default:
-		s.status(w, r, http.StatusNotFound)
-		return
-	}
-	d.Currencies = agCurrencies(done)
-	cur, ok := agCurrencyFilter(r, d.Currencies)
-	if !ok {
-		s.status(w, r, http.StatusNotFound)
-		return
-	}
-	d.Currency = cur
-	for _, e := range done {
-		if y := e.Date[:4]; (cur == "" || e.Currency == cur) && !slices.Contains(d.Years, y) {
-			d.Years = append(d.Years, y)
-		}
-	}
-	d.Year = r.URL.Query().Get("jahr")
-	if d.Year != "" && !slices.Contains(d.Years, d.Year) {
-		s.status(w, r, http.StatusNotFound)
-		return
-	}
-	for _, e := range done {
-		if (cur == "" || e.Currency == cur) && (d.Year == "" || strings.HasPrefix(e.Date, d.Year)) {
-			row := s.agMarkedRow(e, a, v.Group, news, names)
-			if x, ok := gone[e.ID]; ok {
-				row.agMarks = agMarks{Mark: ausgaben.Deleted, Who: s.agWho([]string{x.By}, x.At, names)}
-			}
-			d.Rows = append(d.Rows, row)
-		}
+		d.Rows = append(d.Rows, row)
 	}
 	title := "Ausgeglichene Einträge"
-	if d.Show == "geloescht" {
+	if v.ShowDeleted {
 		title = "Gelöschte Einträge"
 	}
 	s.agPage(w, r, http.StatusOK, "archive", title, "", d)

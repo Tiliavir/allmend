@@ -472,14 +472,14 @@ func (s *seeder) ausgaben(f *family) error {
 	}
 	// Six weeks ago the EUR balance was settled: the group page shows the
 	// entries since then, older ones are in the archive.
-	v, err := s.Ausgaben.Open(s.ctx, f.anna, g.ID)
+	_, entries, err := s.Ausgaben.Load(s.ctx, f.anna, g.ID)
 	if err != nil {
 		return err
 	}
 	// The payment's day must have no other entry, or the order within the
 	// day would decide whether it settles.
 	used := map[string]bool{}
-	for _, e := range v.Entries {
+	for _, e := range entries {
 		used[e.Date] = true
 	}
 	ago := 42
@@ -488,7 +488,7 @@ func (s *seeder) ausgaben(f *family) error {
 	}
 	cut := s.date(ago)
 	var before []ausgaben.Entry
-	for _, e := range v.Entries {
+	for _, e := range entries {
 		if e.Currency == "EUR" && e.Date < cut {
 			before = append(before, e)
 		}
@@ -516,13 +516,17 @@ func (s *seeder) ausgaben(f *family) error {
 // benChanges: since Anna's last visit Ben added, changed and deleted entries,
 // raised the electricity and corrected the ski pass (CHF).
 func (s *seeder) benChanges(f *family, g ausgaben.Group, cut string) error {
-	v, err := s.Ausgaben.Open(s.ctx, f.ben, g.ID)
+	_, entries, err := s.Ausgaben.Load(s.ctx, f.ben, g.ID)
+	if err != nil {
+		return err
+	}
+	v, err := s.Ausgaben.Open(s.ctx, f.ben, g.ID, ausgaben.GroupQuery{})
 	if err != nil {
 		return err
 	}
 	var open []ausgaben.Entry // Anna's open EUR expenses, newest first
 	var ski ausgaben.Entry
-	for _, e := range v.Entries {
+	for _, e := range entries {
 		switch {
 		case e.Description == "Skipass":
 			ski = e
@@ -550,8 +554,8 @@ func (s *seeder) benChanges(f *family, g ausgaben.Group, cut string) error {
 	if _, err := s.Ausgaben.SaveEntry(s.ctx, f.ben, ski); err != nil {
 		return err
 	}
-	for _, r := range v.Recurrings {
-		if r.Description == "Strom" {
+	for _, row := range v.Recurrings {
+		if r := row.Recurring; r.Description == "Strom" {
 			r.Amount, r.Shares = 89_00, ausgaben.Equal(g, 89_00, r.PaidBy, g.Members)
 			if _, err := s.Ausgaben.SaveRecurring(s.ctx, f.ben, r); err != nil {
 				return err

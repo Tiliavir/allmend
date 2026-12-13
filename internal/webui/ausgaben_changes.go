@@ -1,7 +1,6 @@
 package webui
 
 import (
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -192,27 +191,19 @@ type agEffect struct {
 
 type agLink struct{ Text, Href string }
 
-// agHintOf sums up n for the group page showing currency cur ("" = all);
-// open tells which entries the page lists (the rest is in the archive).
-func (s *Server) agHintOf(a account.Account, g ausgaben.Group, n ausgaben.News, cur string, open map[string]bool, names map[string]string) *agHint {
+// agHintOf sums up the news of the group page v.
+func (s *Server) agHintOf(a account.Account, v ausgaben.GroupView, names map[string]string) *agHint {
+	n, g, cur := v.News, v.Group, v.Currency
 	if n.Len() == 0 {
 		return nil
 	}
 	h := &agHint{Since: s.agWhen(n.Since)}
 	count := map[ausgaben.Mark]int{}
 	var by []string
-	other := map[string]int{}
-	archived := 0
 	for _, x := range n.Entries {
 		count[x.Mark]++
 		for _, b := range x.By {
 			by = appendUnique(by, b)
-		}
-		switch {
-		case cur != "" && x.Now.Currency != cur:
-			other[x.Now.Currency]++
-		case x.Mark != ausgaben.Deleted && !open[x.Now.ID]:
-			archived++
 		}
 	}
 	for _, x := range n.Recurrings {
@@ -248,15 +239,15 @@ func (s *Server) agHintOf(a account.Account, g ausgaben.Group, n ausgaben.News, 
 		h.Effects = append(h.Effects, agEffect{c, v})
 	}
 	slices.SortFunc(h.Effects, func(x, y agEffect) int { return strings.Compare(x.Currency, y.Currency) })
-	curs := make([]string, 0, len(other))
-	for c := range other {
+	curs := make([]string, 0, len(v.Elsewhere.Currencies))
+	for c := range v.Elsewhere.Currencies {
 		curs = append(curs, c)
 	}
 	slices.Sort(curs)
 	for _, c := range curs {
-		h.Elsewhere = append(h.Elsewhere, agLink{plural(other[c], "Änderung", "Änderungen") + " in " + c, "/ausgaben/" + g.ID + "?waehrung=" + c})
+		h.Elsewhere = append(h.Elsewhere, agLink{plural(v.Elsewhere.Currencies[c], "Änderung", "Änderungen") + " in " + c, "/ausgaben/" + g.ID + "?waehrung=" + c})
 	}
-	if archived > 0 {
+	if archived := v.Elsewhere.Archived; archived > 0 {
 		href := "/ausgaben/" + g.ID + "/archiv"
 		if cur != "" {
 			href += "?waehrung=" + cur
@@ -278,16 +269,6 @@ func appendUnique(xs []string, x string) []string {
 		xs = append(xs, x)
 	}
 	return xs
-}
-
-// agVisitAndNews records a's visit (unless the worker renews its copy in
-// the background, or count is false) and loads what is new for a.
-func (s *Server) agVisitAndNews(r *http.Request, a account.Account, groupID string, count bool) (ausgaben.News, error) {
-	v, err := s.Ausgaben.Visit(r.Context(), a, groupID, count && r.Header.Get(hdrBackground) == "")
-	if err != nil {
-		return ausgaben.News{}, err
-	}
-	return s.Ausgaben.News(r.Context(), a, groupID, v.SeenAt)
 }
 
 // ── versions of one entry ─────────────────────────────

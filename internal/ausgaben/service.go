@@ -154,38 +154,6 @@ func (s *Service) checkCandidates(ctx context.Context, p *Problems, ids []string
 	return nil
 }
 
-// View is one group with everything the group page shows.
-type View struct {
-	Group      Group
-	Entries    []Entry
-	Recurrings []Recurring
-	Balances   []Balance
-	Transfers  []Transfer
-}
-
-// Open books due recurring expenses and loads the group of a.
-func (s *Service) Open(ctx context.Context, a account.Account, groupID string) (View, error) {
-	g, err := s.Repo.Group(ctx, a.ID, groupID)
-	if err != nil {
-		return View{}, err
-	}
-	if err := s.bookDue(ctx, a, g); err != nil {
-		return View{}, err
-	}
-	v := View{Group: g}
-	if v.Entries, err = s.Repo.Entries(ctx, a.ID, g.ID); err != nil {
-		return v, err
-	}
-	if v.Recurrings, err = s.Repo.Recurrings(ctx, a.ID, g.ID); err != nil {
-		return v, err
-	}
-	v.Balances = Balances(g, v.Entries)
-	for _, b := range v.Balances {
-		v.Transfers = append(v.Transfers, Settle(b)...)
-	}
-	return v, nil
-}
-
 // bookDue creates the entries of every recurring expense due up to today.
 // A concurrent booking of the same expense wins; this one is skipped.
 func (s *Service) bookDue(ctx context.Context, a account.Account, g Group) error {

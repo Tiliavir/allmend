@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tiliavir/allmend/internal/account"
 	"github.com/tiliavir/allmend/internal/ausgaben"
 	"github.com/tiliavir/allmend/internal/db"
 	"github.com/tiliavir/allmend/internal/migrations"
@@ -138,7 +139,7 @@ func TestAusgabenNews(t *testing.T) {
 
 	// A booking is news as its entries (automatically), not as a change of the recurring expense.
 	clock = time.Date(2026, 3, 29, 9, 0, 0, 0, time.UTC)
-	if _, err := svc.Open(ctx, ben, g.ID); err != nil {
+	if _, err := svc.Open(ctx, ben, g.ID, ausgaben.GroupQuery{}); err != nil {
 		t.Fatal(err)
 	}
 	tick(time.Hour)
@@ -268,5 +269,110 @@ func TestExpenseChangesMigration(t *testing.T) {
 	var rec sql.NullString
 	if err := d.QueryRowContext(ctx, `SELECT recurring_id FROM expense_entries WHERE id = 'e'`).Scan(&rec); err != nil || rec.Valid {
 		t.Errorf("booked entry keeps %v (%v)", rec, err)
+	}
+}
+
+// TestAusgabenGroupView: the group page, the archive and the group list as
+// one member sees them after the others changed things.
+func TestAusgabenGroupView(t *testing.T) {
+	t.Parallel()
+	_, svc, acc := ausgabenSetup(t)
+	ctx := context.Background()
+	anna, ben := acc["anna"], acc["ben"]
+	clock := time.Date(2026, 3, 15, 8, 0, 0, 0, time.UTC)
+	svc.Now = func() time.Time { return clock }
+	g, err := svc.CreateGroup(ctx, anna, "Haushalt", []string{ben.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(who account.Account, e ausgaben.Entry) ausgaben.Entry {
+		t.Helper()
+		e.GroupID = g.ID
+		if e.Kind == "" {
+			e.Kind, e.Category, e.Shares = ausgaben.Expense, "groceries", ausgaben.Equal(g, e.Amount, e.PaidBy, g.Members)
+		}
+		saved, err := svc.SaveEntry(ctx, who, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	markt := save(anna, ausgaben.Entry{Date: "2026-03-01", Description: "Markt", Amount: 20_00, Currency: "EUR", PaidBy: anna.ID})
+	save(ben, ausgaben.Entry{Kind: ausgaben.Payment, Date: "2026-03-02", Description: "Ausgleich", Amount: 10_00, Currency: "EUR", PaidBy: ben.ID,
+		Shares: []ausgaben.Share{{AccountID: anna.ID, Amount: 10_00}}}) // EUR settled up to here
+	ski := save(ben, ausgaben.Entry{Date: "2026-03-03", Description: "Skipass", Amount: 50_00, Currency: "CHF", PaidBy: ben.ID})
+	save(anna, ausgaben.Entry{Date: "2026-03-05", Description: "Kino", Amount: 30_00, Currency: "EUR", PaidBy: anna.ID})
+	brot := save(anna, ausgaben.Entry{Date: "2026-03-06", Description: "Brot", Amount: 4_00, Currency: "EUR", PaidBy: anna.ID})
+
+	clock = clock.Add(time.Hour)
+	if _, err := svc.Open(ctx, anna, g.ID, ausgaben.GroupQuery{Visit: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Ben, an hour later: a new entry, one deleted, one changed in the archive, one in CHF.
+	clock = clock.Add(time.Hour)
+	save(ben, ausgaben.Entry{Date: "2026-03-08", Description: "Coop", Amount: 8_00, Currency: "EUR", PaidBy: ben.ID})
+	if err := svc.DeleteEntry(ctx, ben, g.ID, brot.ID, brot.Version); err != nil {
+		t.Fatal(err)
+	}
+	markt.Description = "Wochenmarkt"
+	save(ben, markt)
+	ski.Amount, ski.Shares = 60_00, ausgaben.Equal(g, 60_00, ben.ID, g.Members)
+	save(ben, ski)
+
+	items, err := svc.Groups(ctx, anna)
+	if err != nil || len(items) != 1 || items[0].News != 4 {
+		t.Fatalf("list: %+v %v", items, err)
+	}
+	if items, _ := svc.Groups(ctx, ben); items[0].News != 0 {
+		t.Errorf("ben's own changes counted: %d", items[0].News)
+	}
+
+	clock = clock.Add(time.Hour)
+	v, err := svc.Open(ctx, anna, g.ID, ausgaben.GroupQuery{Currency: "EUR", Visit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, r := range v.Rows {
+		mark := ""
+		if r.News != nil {
+			mark = ":" + string(r.News.Mark)
+		}
+		rows = append(rows, r.Description+mark)
+	}
+	if got := strings.Join(rows, ", "); got != "Coop:neu, Brot:geloescht, Kino" {
+		t.Errorf("rows: %s", got)
+	}
+	if !slices.Equal(v.Currencies, []string{"CHF", "EUR"}) || len(v.Balances) != 1 || v.Balances[0].Currency != "EUR" || v.Deleted != 1 {
+		t.Errorf("currencies %v balances %+v deleted %d", v.Currencies, v.Balances, v.Deleted)
+	}
+	if v.Elsewhere.Currencies["CHF"] != 1 || len(v.Elsewhere.Currencies) != 1 || v.Elsewhere.Archived != 1 || v.News.Len() != 4 {
+		t.Errorf("elsewhere %+v, news %d", v.Elsewhere, v.News.Len())
+	}
+	if len(v.Settled) != 1 || v.Settled[0].Currency != "EUR" {
+		t.Errorf("settled %+v", v.Settled)
+	}
+	if _, err := svc.Open(ctx, anna, g.ID, ausgaben.GroupQuery{Currency: "USD"}); !errors.Is(err, ausgaben.ErrNotFound) {
+		t.Errorf("unknown currency: %v", err)
+	}
+
+	a, err := svc.Archive(ctx, anna, g.ID, ausgaben.ArchiveQuery{Currency: "EUR", Year: "2026"})
+	if err != nil || len(a.Rows) != 2 || a.Rows[1].Description != "Wochenmarkt" || a.Rows[1].News == nil || a.Rows[1].News.Mark != ausgaben.Changed || a.Rows[0].News != nil {
+		t.Fatalf("archive: %+v %v", a.Rows, err)
+	}
+	if !a.HasSettled || a.Deleted != 1 || !slices.Equal(a.Years, []string{"2026"}) {
+		t.Errorf("archive: %+v", a)
+	}
+	d, err := svc.Archive(ctx, anna, g.ID, ausgaben.ArchiveQuery{Deleted: true})
+	if err != nil || len(d.Rows) != 1 || d.Rows[0].ID != brot.ID || !slices.Equal(d.Rows[0].News.By, []string{ben.ID}) || !d.HasSettled {
+		t.Fatalf("deleted: %+v %v", d.Rows, err)
+	}
+	for _, q := range []ausgaben.ArchiveQuery{{Year: "1999"}, {Currency: "CHF"}, {Deleted: true, Currency: "CHF"}} {
+		if _, err := svc.Archive(ctx, anna, g.ID, q); !errors.Is(err, ausgaben.ErrNotFound) {
+			t.Errorf("%+v: %v", q, err)
+		}
+	}
+	if _, err := svc.Open(ctx, acc["kim"], g.ID, ausgaben.GroupQuery{}); !errors.Is(err, ausgaben.ErrNotFound) {
+		t.Errorf("kim opens: %v", err)
 	}
 }

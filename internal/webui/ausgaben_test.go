@@ -317,9 +317,9 @@ func TestAusgaben(t *testing.T) {
 		t.Errorf("mia imports: %d", r.StatusCode)
 	}
 	kimAcc, _ := e.st.Accounts().Get(context.Background(), kimID)
-	v, err := (&ausgaben.Service{Repo: e.st.Ausgaben(), Accounts: e.st.Accounts()}).Open(context.Background(), kimAcc, strings.TrimPrefix(g2, "/ausgaben/"))
-	if err != nil || len(v.Entries) != 1 || v.Entries[0].PaidBy != kimID {
-		t.Fatalf("imported: %+v %v", v.Entries, err)
+	_, es, err := (&ausgaben.Service{Repo: e.st.Ausgaben(), Accounts: e.st.Accounts()}).Load(context.Background(), kimAcc, strings.TrimPrefix(g2, "/ausgaben/"))
+	if err != nil || len(es) != 1 || es[0].PaidBy != kimID {
+		t.Fatalf("imported: %+v %v", es, err)
 	}
 }
 

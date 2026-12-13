@@ -60,7 +60,7 @@ func TestAusgabenGroupsAndEntries(t *testing.T) {
 	if gs, _ := svc.Repo.Groups(ctx, kim.ID); len(gs) != 0 {
 		t.Error("kim sees the group")
 	}
-	if _, err := svc.Open(ctx, kim, g.ID); !errors.Is(err, ausgaben.ErrNotFound) {
+	if _, err := svc.Open(ctx, kim, g.ID, ausgaben.GroupQuery{}); !errors.Is(err, ausgaben.ErrNotFound) {
 		t.Errorf("kim opens: %v", err)
 	}
 	e2 := e
@@ -83,12 +83,12 @@ func TestAusgabenGroupsAndEntries(t *testing.T) {
 	if _, err := svc.SaveEntry(ctx, ben, e2); !errors.Is(err, ausgaben.ErrConflict) {
 		t.Errorf("stale save: %v", err)
 	}
-	v, err := svc.Open(ctx, anna, g.ID)
+	v, err := svc.Open(ctx, anna, g.ID, ausgaben.GroupQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Entries) != 1 || v.Entries[0].Description != "Wochenmarkt" || v.Entries[0].ShareOf("anna") != 920 || v.Entries[0].UpdatedBy != "anna" {
-		t.Fatalf("entries %+v", v.Entries)
+	if len(v.Rows) != 1 || v.Rows[0].Description != "Wochenmarkt" || v.Rows[0].ShareOf("anna") != 920 || v.Rows[0].UpdatedBy != "anna" {
+		t.Fatalf("entries %+v", v.Rows)
 	}
 	if len(v.Transfers) != 1 || v.Transfers[0] != (ausgaben.Transfer{From: "anna", To: "ben", Amount: 920, Currency: "EUR"}) {
 		t.Fatalf("transfers %+v", v.Transfers)
@@ -101,8 +101,8 @@ func TestAusgabenGroupsAndEntries(t *testing.T) {
 	if err := svc.DeleteEntry(ctx, ben, g.ID, saved.ID, saved.Version); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := svc.Open(ctx, anna, g.ID); len(v.Entries) != 0 || len(v.Balances) != 0 {
-		t.Fatalf("deleted entry still shown: %+v", v.Entries)
+	if _, es, _ := svc.Load(ctx, anna, g.ID); len(es) != 0 {
+		t.Fatalf("deleted entry still shown: %+v", es)
 	}
 	var by string
 	if err := s.DB().QueryRowContext(ctx, `SELECT deleted_by FROM expense_entries WHERE id = ?`, saved.ID).Scan(&by); err != nil || by != "ben" {
@@ -142,19 +142,19 @@ func TestAusgabenRecurringBooking(t *testing.T) {
 	}
 	stale := r
 	// Today is 2026-03-15: January and February are due.
-	v, err := svc.Open(ctx, acc["ben"], g.ID)
+	v, err := svc.Open(ctx, acc["ben"], g.ID, ausgaben.GroupQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Entries) != 2 || v.Entries[0].Date != "2026-02-28" || v.Entries[1].Date != "2026-01-31" || v.Entries[0].RecurringID != r.ID {
-		t.Fatalf("booked %+v", v.Entries)
+	if len(v.Rows) != 2 || v.Rows[0].Date != "2026-02-28" || v.Rows[1].Date != "2026-01-31" || v.Rows[0].RecurringID != r.ID {
+		t.Fatalf("booked %+v", v.Rows)
 	}
 	if len(v.Recurrings) != 1 || v.Recurrings[0].Next != "2026-03-31" {
 		t.Fatalf("next %+v", v.Recurrings)
 	}
 	// Opening again books nothing twice.
-	if v, _ = svc.Open(ctx, anna, g.ID); len(v.Entries) != 2 {
-		t.Fatalf("double booking: %d", len(v.Entries))
+	if v, _ = svc.Open(ctx, anna, g.ID, ausgaben.GroupQuery{}); len(v.Rows) != 2 {
+		t.Fatalf("double booking: %d", len(v.Rows))
 	}
 	// Editing with the version from before the booking conflicts.
 	stale.Amount, stale.Shares = 100, ausgaben.Equal(g, 100, "anna", g.Members)
@@ -165,9 +165,9 @@ func TestAusgabenRecurringBooking(t *testing.T) {
 	if err := svc.DeleteRecurring(ctx, anna, g.ID, cur.ID, cur.Version); err != nil {
 		t.Fatal(err)
 	}
-	v, _ = svc.Open(ctx, anna, g.ID)
-	if len(v.Recurrings) != 0 || len(v.Entries) != 2 || v.Entries[0].RecurringID != "" {
-		t.Fatalf("after end: %+v %+v", v.Recurrings, v.Entries)
+	v, _ = svc.Open(ctx, anna, g.ID, ausgaben.GroupQuery{})
+	if len(v.Recurrings) != 0 || len(v.Rows) != 2 || v.Rows[0].RecurringID != "" {
+		t.Fatalf("after end: %+v %+v", v.Recurrings, v.Rows)
 	}
 	// Start dates far away are refused.
 	r.ID, r.Next = "", "2024-01-31"
@@ -205,12 +205,12 @@ func TestAusgabenEditGroup(t *testing.T) {
 	if _, err := svc.EditGroup(ctx, ben, g.ID, "Daheim", []string{"kim"}); err != nil {
 		t.Fatal(err)
 	}
-	v, err := svc.Open(ctx, kim, g.ID)
+	v, err := svc.Open(ctx, kim, g.ID, ausgaben.GroupQuery{})
 	if err != nil {
 		t.Fatalf("new member cannot open: %v", err)
 	}
-	if v.Group.Name != "Daheim" || strings.Join(v.Group.Members, ",") != "anna,ben,kim" || len(v.Entries) != 1 {
-		t.Fatalf("after edit: %+v, %d entries", v.Group, len(v.Entries))
+	if v.Group.Name != "Daheim" || strings.Join(v.Group.Members, ",") != "anna,ben,kim" || len(v.Rows) != 1 {
+		t.Fatalf("after edit: %+v, %d entries", v.Group, len(v.Rows))
 	}
 	if n := v.Balances[0].Nets; len(n) != 3 || n[2].Amount != 0 || n[0].Amount != 500 {
 		t.Errorf("balances %v", n)
