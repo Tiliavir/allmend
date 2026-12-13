@@ -61,11 +61,22 @@ and shows the change. (Without this, the redirect would show the old copy.)
 
 ### Newer page
 The worker compares the page from the server with the copy (hash of the
-HTML). The same: only the age is updated. Different: see open question 2.
+HTML). The same: only the age is updated. Different: the page reloads by
+itself as long as nothing was typed on it; otherwise it shows the hint
+"Neu – aktualisieren". (stated, 2026-12-13)
+
+### Keeping copies fresh
+On every start of the app the worker refreshes all copies on this device in
+the background, one after another (not in parallel, to spare a weak
+connection). Periodic Background Sync exists only in Chromium, so it is not
+relied on. (stated, 2026-12-13)
 
 ### Age
-How old the copy is and a way to refresh it are visible on every page shown
-from a copy: see open question 4 (variants).
+A chip in the header, next to the outbox counter, shows the state of a page
+from a copy: the time while it is checked, "Offline · <date time>" when the
+server is unreachable, "Neu – aktualisieren" when a newer page waits.
+Tapping it reloads. A current page shows no chip. (variant B, stated,
+2026-12-13)
 
 ## Why
 - Every view that can be stale without harm is immediate, online too. (stated)
