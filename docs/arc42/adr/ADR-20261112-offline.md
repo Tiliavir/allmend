@@ -1,6 +1,7 @@
 # ADR-20261112: Offline with a service worker and an outbox
 
 Status: Accepted
+Partly superseded by [ADR-20261213 offline first](ADR-20261213-offline-first.md) (reading offline).
 
 ## Context
 Allmend should keep working when the server is unreachable, e.g. away from
