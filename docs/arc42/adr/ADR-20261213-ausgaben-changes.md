@@ -1,6 +1,6 @@
 # ADR-20261213: Ausgaben: changes since the last visit
 
-Status: Proposed
+Status: Accepted (2026-12-13)
 
 ## Context
 Sharing money builds on trust and transparency (stated, 2026-12-13): a
