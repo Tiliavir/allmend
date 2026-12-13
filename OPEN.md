@@ -2,20 +2,14 @@
 
 ## Ausgaben: changes since the last visit ([ADR](docs/arc42/adr/ADR-20261213-ausgaben-changes.md))
 
-Prototype (rendered from the demo pages, mobile and desktop): shared in the
-PR conversation.
+Decided 2026-12-13: 1A, 2A, 3abc, 4 yes. Follow-up questions from 1A:
 
-1. **Where are the changes shown?**
-   1A marked rows in the entry list, old value below, deleted rows struck
-   through · 1B a box above the balance with every change and your balance
-   before → after · 1C one line on top (count, effect on your balance),
-   small marks in the list and an own page "Änderungen" with everything,
-   deleted and archived entries included. Proposal: 1C.
-2. **When is a change seen?**
-   2A automatically when the group is opened; marks stay during the visit
-   and go at the next visit after at least 30 minutes · 2B only with a
-   button "Gesehen". Proposal: 2A (30 minutes is an assumption).
-3. **What counts as a change?** a entries created, edited, deleted
-   (always) · b monthly bookings · c recurring expense created, changed,
-   ended · d group renamed, member added. Proposal: a, b, c.
-4. **History on the entry page** (every version of one entry)? Proposal: yes.
+5. **Deleted entries after the visit.** With 1A a deleted entry is visible
+   only until your next visit; afterwards no page shows it (the database
+   keeps it). 5A that is enough · 5B the archive gets a filter "Gelöschte"
+   with every deleted entry, read-only, with its history. Proposal: 5B.
+6. **Effect on your balance in the hint** (e.g. "dein Saldo EUR −68,65"):
+   yes or no. Proposal: yes.
+7. **Changes outside the shown list** (other currency, settled entries in
+   the archive): 7A the hint counts them and links there, where they are
+   marked the same way · 7B only the shown currency counts. Proposal: 7A.
