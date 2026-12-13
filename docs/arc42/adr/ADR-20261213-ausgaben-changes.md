@@ -10,8 +10,8 @@ gone, and a deleted entry simply disappears from every page. Nobody can
 tell what was changed, by whom, or that something was deleted.
 
 A prototype showed three ways (1A marks in the lists, 1B a box on top, 1C
-a hint plus an own page); Markus chose 1A, 2A, 3abc, 4 yes, then 5B, 6 yes, 7A (2026-12-13).
-Follow-up questions from that choice are in [OPEN.md](../../../OPEN.md).
+a hint plus an own page); Markus chose 1A, 2A, 3abc, 4 yes, then 5B, 6 yes, 7A, 8A (2026-12-13).
+All questions are answered.
 
 ## Decision
 - **Every write of an entry is kept.** New append-only table
@@ -48,7 +48,9 @@ Follow-up questions from that choice are in [OPEN.md](../../../OPEN.md).
   "Gelöschte" with every deleted entry, read-only, with its versions; the
   hint shows the effect of the new changes on your balance per currency;
   it also counts changes in other currencies and in the archive and links
-  there, where they are marked the same way.
+  there, where they are marked the same way. Deleted entries stay under
+  "Gelöschte" for good, also once every member has seen them (8A; hiding
+  them could follow later if the list grows).
 - **Last visit** per member and group: table `expense_visits` (group,
   account, `seen_at`, `opened_at`). A change is *new* for an account when
   its time is after `seen_at` and someone else made it. Own changes are
