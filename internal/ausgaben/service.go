@@ -64,6 +64,7 @@ type Service struct {
 	Repo     Repository
 	Accounts interface {
 		Get(ctx context.Context, id string) (account.Account, error)
+		List(ctx context.Context) ([]account.Account, error)
 	}
 	Now func() time.Time
 	Loc *time.Location // for "today"
@@ -238,6 +239,9 @@ func (s *Service) SaveRecurring(ctx context.Context, a account.Account, r Recurr
 	old, err := s.Repo.Recurring(ctx, a.ID, g.ID, r.ID)
 	if err != nil {
 		return r, err
+	}
+	if old.Next == r.Next { // an unchanged next date keeps the day (31 stays 31 after a short month)
+		r.Day = old.Day
 	}
 	want := r.Version
 	r.CreatedBy, r.CreatedAt, r.Version = old.CreatedBy, old.CreatedAt, want+1

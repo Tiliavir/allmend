@@ -25,10 +25,17 @@ Rules of a module therefore ended up in handlers:
 - **A module's interface is its service.** `internal/webui` calls service
   methods only; it never reaches a service's dependencies (`Repo`,
   `Accounts`, `Market` …). The repository stays as the module's internal
-  seam to SQLite (one adapter, tested against a real database).
-- **Every service method takes the acting account** (`account.Account`),
-  also for reads, so the module, not the caller, decides what that account
-  may see.
+  seam to SQLite (one adapter, tested against a real database). The fields
+  stay exported, so `cmd/allmend` and tests keep wiring services as struct
+  literals; the architecture test below guards them instead of the
+  compiler.
+- **In the modules with people's data** (Velo, Finanzen, Arbeitswege, Orte,
+  Ausgaben, Schiffe versenken, Seiten) every service method with a context
+  takes the acting account (`account.Account`) right after it, also for
+  reads, so the module, not the caller, decides what that account may see.
+  Rules a form must not override move into the services too (an edit keeps
+  its security, bike or day 31; a security keeps its archive state; only an
+  admin sees the price-refresh status or the account list).
 - **The data scope is code in one place.** `account.Modules` carries each
   module's **Datenbereich** (`account.Scope`), as in the table of the access
   ADR. `account.Readable(m, viewer, owner)` is the one rule for reading
@@ -38,11 +45,18 @@ Rules of a module therefore ended up in handlers:
   trips) check it themselves and answer `ErrNotFound` otherwise.
   `account.Service.Readable` lists the accounts for the person picker.
 - **Enforced by tests, not by review:**
-  - `internal/archtest`: webui selects no field of a module's `Service`
-    (type-checked, so a renamed field is caught too).
+  - `internal/archtest` `TestServicesOnly`: webui selects no field of any
+    `Service` of an Allmend package (type-checked, so a new or renamed
+    field is caught too).
+  - `internal/archtest` `TestServicesTakeTheActingAccount`: the rule on
+    the acting account above, for the listed modules. It found
+    `pages.Service.Parent`, which returned a parent's title regardless of
+    the reader and left hiding it to the handler; it now takes the account
+    and leaves out what that account may not read.
   - `account.TestReadable`: every module has a data scope; the rule per
     scope.
-  - `store.TestDataScopeReadable`: through the services, against SQLite.
+  - `store.TestDataScopeReadable`, `TestEditsStayOnTheirParent`,
+    `TestAdminOnlyAndPeople`: through the services, against SQLite.
 
 ## Why
 *Locality*: a rule of a module is changed and tested in that module. The
@@ -52,7 +66,9 @@ module's interface, not in each handler. A test that fails beats a rule in
 enforcing check).
 
 ## Consequences
-- More service methods, most of them short; each states the acting account.
+- More service methods, many of them one line; each states the acting
+  account. Handler tests stay as they are; the rules are tested at the
+  service interface.
 - Adding a module: the service is the only thing webui sees (see
   `CLAUDE.md`, "Adding a module").
 - `internal/demo` and `cmd/allmend` (composition root) may still use

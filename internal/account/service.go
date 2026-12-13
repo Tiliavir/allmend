@@ -231,6 +231,38 @@ func (s *Service) Delete(ctx context.Context, actor Account, accountID string) e
 	return s.Repo.Delete(ctx, accountID)
 }
 
+// List lists every account, for an admin.
+func (s *Service) List(ctx context.Context, actor Account) ([]Account, error) {
+	if err := s.requireAdmin(actor); err != nil {
+		return nil, err
+	}
+	return s.Repo.List(ctx)
+}
+
+// Get loads any account, for an admin.
+func (s *Service) Get(ctx context.Context, actor Account, id string) (Account, error) {
+	if err := s.requireAdmin(actor); err != nil {
+		return Account{}, err
+	}
+	return s.Repo.Get(ctx, id)
+}
+
+// People lists every account, to name people in shared modules and to
+// pick an opponent; callers show only names.
+func (s *Service) People(ctx context.Context) ([]Account, error) {
+	return s.Repo.List(ctx)
+}
+
+// Active loads the account of a session; ErrNotFound unless it exists and
+// is active.
+func (s *Service) Active(ctx context.Context, id string) (Account, error) {
+	a, err := s.Repo.Get(ctx, id)
+	if err == nil && a.Status != Active {
+		return Account{}, ErrNotFound
+	}
+	return a, err
+}
+
 // Readable lists the accounts whose data in module m viewer may read,
 // viewer included (see Readable).
 func (s *Service) Readable(ctx context.Context, viewer Account, m Module) ([]Account, error) {

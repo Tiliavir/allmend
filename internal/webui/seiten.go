@@ -82,7 +82,7 @@ type revRow struct {
 }
 
 func (s *Server) names(r *http.Request) (map[string]string, []account.Account, error) {
-	all, err := s.Accounts.Repo.List(r.Context())
+	all, err := s.Accounts.People(r.Context())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -345,7 +345,7 @@ func (s *Server) rightsPage(w http.ResponseWriter, r *http.Request, a account.Ac
 		return
 	}
 	var limit *pages.Page
-	parent, err := s.Pages.Parent(r.Context(), p)
+	parent, err := s.Pages.Parent(r.Context(), a, p)
 	switch {
 	case err == nil:
 		limit = &parent
@@ -447,7 +447,7 @@ func newRightsForm(r pages.Rights, owner string, all []account.Account, limit *p
 	aud := pages.Audience{All: true}
 	if limit != nil {
 		aud = limit.Audience()
-		if limit.CanRead(viewer) {
+		if limit.CanRead(viewer) { // Parent leaves out the title otherwise, too
 			f.LimitTitle = limit.Title
 		}
 	}

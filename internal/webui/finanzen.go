@@ -146,7 +146,7 @@ func (s *Server) finOverview(w http.ResponseWriter, r *http.Request, a account.A
 	}
 	d := finOverview{Overview: o, Admin: a.IsAdmin, CanFetch: a.IsAdmin && s.FinRefresh != nil}
 	if a.IsAdmin {
-		if run, err := s.Finanzen.Market.LastRun(r.Context()); err == nil {
+		if run, err := s.Finanzen.LastRun(r.Context(), a); err == nil {
 			d.Run = &run
 			d.RunAge = run.At.In(s.Location).Format("02.01.2006 15:04")
 		} else if !errors.Is(err, finanzen.ErrNotFound) {
@@ -197,7 +197,7 @@ func (s *Server) finAssetNew(w http.ResponseWriter, r *http.Request, _ account.A
 }
 
 func (s *Server) finAssetEdit(w http.ResponseWriter, r *http.Request, a account.Account) {
-	as, err := s.Finanzen.Repo.Asset(r.Context(), a.ID, r.PathValue("id"))
+	as, err := s.Finanzen.Asset(r.Context(), a, r.PathValue("id"))
 	if err != nil {
 		s.finErr(w, r, err)
 		return
@@ -237,7 +237,7 @@ func (s *Server) finAssetDelete(w http.ResponseWriter, r *http.Request, a accoun
 		s.status(w, r, http.StatusBadRequest)
 		return
 	}
-	if err := s.Finanzen.Repo.DeleteAsset(r.Context(), a.ID, r.PathValue("id")); err != nil {
+	if err := s.Finanzen.DeleteAsset(r.Context(), a, r.PathValue("id")); err != nil {
 		s.finErr(w, r, err)
 		return
 	}
@@ -279,7 +279,7 @@ type finDetailData struct {
 }
 
 func (s *Server) finSecurity(w http.ResponseWriter, r *http.Request, a account.Account) {
-	d, err := s.Finanzen.Security(r.Context(), a, r.PathValue("id"))
+	d, err := s.Finanzen.Detail(r.Context(), a, r.PathValue("id"))
 	if err != nil {
 		s.finErr(w, r, err)
 		return
@@ -330,7 +330,7 @@ func (s *Server) finSecurityNew(w http.ResponseWriter, r *http.Request, _ accoun
 }
 
 func (s *Server) finSecurityEdit(w http.ResponseWriter, r *http.Request, a account.Account) {
-	sec, err := s.Finanzen.Repo.Security(r.Context(), a.ID, r.PathValue("id"))
+	sec, err := s.Finanzen.Security(r.Context(), a, r.PathValue("id"))
 	if err != nil {
 		s.finErr(w, r, err)
 		return
@@ -349,14 +349,6 @@ func (s *Server) finSecuritySave(w http.ResponseWriter, r *http.Request, a accou
 			f.bad = append(f.bad, "Risikoklasse ist keine Zahl")
 		}
 		sec.RiskOverride = n
-	}
-	if sec.ID != "" {
-		old, err := s.Finanzen.Repo.Security(r.Context(), a.ID, sec.ID)
-		if err != nil {
-			s.finErr(w, r, err)
-			return
-		}
-		sec.Archived, sec.ArchivedAt = old.Archived, old.ArchivedAt
 	}
 	raw := map[string]string{}
 	for _, d := range finanzen.Dimensions {
@@ -438,7 +430,7 @@ func (s *Server) finSecurityDelete(w http.ResponseWriter, r *http.Request, a acc
 		return
 	}
 	id := r.PathValue("id")
-	err := s.Finanzen.Repo.DeleteSecurity(r.Context(), a.ID, id)
+	err := s.Finanzen.DeleteSecurity(r.Context(), a, id)
 	switch {
 	case errors.Is(err, finanzen.ErrInUse):
 		s.redirect(w, r, "/finanzen/wertpapiere/"+id, "Löschen geht nur ohne Transaktionen und Dividenden. Archiviere das Wertpapier stattdessen.")
@@ -457,7 +449,7 @@ type finTxData struct {
 }
 
 func (s *Server) finTxForm(w http.ResponseWriter, r *http.Request, a account.Account, status int, t finanzen.Transaction, errMsg string) {
-	sec, err := s.Finanzen.Repo.Security(r.Context(), a.ID, t.SecurityID)
+	sec, err := s.Finanzen.Security(r.Context(), a, t.SecurityID)
 	if err != nil {
 		s.finErr(w, r, err)
 		return
@@ -486,7 +478,7 @@ func (s *Server) finTxNew(w http.ResponseWriter, r *http.Request, a account.Acco
 }
 
 func (s *Server) finTxEdit(w http.ResponseWriter, r *http.Request, a account.Account) {
-	t, err := s.Finanzen.Repo.Transaction(r.Context(), a.ID, r.PathValue("tid"))
+	t, err := s.Finanzen.Transaction(r.Context(), a, r.PathValue("tid"))
 	if err != nil {
 		s.finErr(w, r, err)
 		return
@@ -497,14 +489,6 @@ func (s *Server) finTxEdit(w http.ResponseWriter, r *http.Request, a account.Acc
 func (s *Server) finTxSave(w http.ResponseWriter, r *http.Request, a account.Account) {
 	f := &formReader{r: r}
 	t := finanzen.Transaction{ID: r.PathValue("tid"), SecurityID: r.PathValue("id"), Date: f.text("date"), Type: f.text("type"), Version: f.version()}
-	if t.ID != "" {
-		old, err := s.Finanzen.Repo.Transaction(r.Context(), a.ID, t.ID)
-		if err != nil {
-			s.finErr(w, r, err)
-			return
-		}
-		t.SecurityID = old.SecurityID
-	}
 	t.Quantity = f.quantity("quantity", "Stückzahl")
 	t.PriceCents = f.cents("price", "Kurs")
 	t.FeesCents = f.cents("fees", "Gebühren")
@@ -550,7 +534,7 @@ type finDivData struct {
 }
 
 func (s *Server) finDivForm(w http.ResponseWriter, r *http.Request, a account.Account, status int, d finanzen.Dividend, errMsg string) {
-	sec, err := s.Finanzen.Repo.Security(r.Context(), a.ID, d.SecurityID)
+	sec, err := s.Finanzen.Security(r.Context(), a, d.SecurityID)
 	if err != nil {
 		s.finErr(w, r, err)
 		return
@@ -563,7 +547,7 @@ func (s *Server) finDivForm(w http.ResponseWriter, r *http.Request, a account.Ac
 }
 
 func (s *Server) finDivNew(w http.ResponseWriter, r *http.Request, a account.Account) {
-	sec, err := s.Finanzen.Repo.Security(r.Context(), a.ID, r.PathValue("id"))
+	sec, err := s.Finanzen.Security(r.Context(), a, r.PathValue("id"))
 	if err != nil {
 		s.finErr(w, r, err)
 		return
@@ -572,7 +556,7 @@ func (s *Server) finDivNew(w http.ResponseWriter, r *http.Request, a account.Acc
 }
 
 func (s *Server) finDivEdit(w http.ResponseWriter, r *http.Request, a account.Account) {
-	d, err := s.Finanzen.Repo.Dividend(r.Context(), a.ID, r.PathValue("did"))
+	d, err := s.Finanzen.Dividend(r.Context(), a, r.PathValue("did"))
 	if err != nil {
 		s.finErr(w, r, err)
 		return
@@ -584,14 +568,6 @@ func (s *Server) finDivSave(w http.ResponseWriter, r *http.Request, a account.Ac
 	f := &formReader{r: r}
 	d := finanzen.Dividend{ID: r.PathValue("did"), SecurityID: r.PathValue("id"), Date: f.text("date"),
 		Currency: strings.ToUpper(f.text("currency")), Version: f.version()}
-	if d.ID != "" {
-		old, err := s.Finanzen.Repo.Dividend(r.Context(), a.ID, d.ID)
-		if err != nil {
-			s.finErr(w, r, err)
-			return
-		}
-		d.SecurityID = old.SecurityID
-	}
 	d.AmountCents = f.cents("amount", "Betrag")
 	if m := f.msg(); m != "" {
 		s.finDivForm(w, r, a, http.StatusUnprocessableEntity, d, m)
@@ -615,12 +591,8 @@ func (s *Server) finDivDelete(w http.ResponseWriter, r *http.Request, a account.
 		s.status(w, r, http.StatusBadRequest)
 		return
 	}
-	d, err := s.Finanzen.Repo.Dividend(r.Context(), a.ID, r.PathValue("did"))
+	d, err := s.Finanzen.DeleteDividend(r.Context(), a, r.PathValue("did"))
 	if err != nil {
-		s.finErr(w, r, err)
-		return
-	}
-	if err := s.Finanzen.Repo.DeleteDividend(r.Context(), a.ID, d.ID); err != nil {
 		s.finErr(w, r, err)
 		return
 	}
@@ -825,14 +797,10 @@ func (s *Server) finYearForm(w http.ResponseWriter, r *http.Request, status int,
 
 // finYearNew proposes last year in the currency of the newest recorded year.
 func (s *Server) finYearNew(w http.ResponseWriter, r *http.Request, a account.Account) {
-	ys, err := s.Finanzen.Repo.Years(r.Context(), a.ID)
+	y, err := s.Finanzen.DraftYear(r.Context(), a, time.Now().In(s.Location).Year()-1)
 	if err != nil {
 		s.fail(w, r, err)
 		return
-	}
-	y := finanzen.Year{Year: time.Now().In(s.Location).Year() - 1, Currency: s.BaseCurrency}
-	if len(ys) > 0 {
-		y.Currency = ys[len(ys)-1].Currency
 	}
 	s.finYearForm(w, r, http.StatusOK, y, "")
 }
@@ -849,7 +817,7 @@ func (s *Server) finYearEdit(w http.ResponseWriter, r *http.Request, a account.A
 		s.status(w, r, http.StatusNotFound)
 		return
 	}
-	y, err := s.Finanzen.Repo.Year(r.Context(), a.ID, n)
+	y, err := s.Finanzen.Year(r.Context(), a, n)
 	if err != nil {
 		s.finErr(w, r, err)
 		return
@@ -905,7 +873,7 @@ func (s *Server) finYearDelete(w http.ResponseWriter, r *http.Request, a account
 		s.status(w, r, http.StatusBadRequest)
 		return
 	}
-	if err := s.Finanzen.Repo.DeleteYear(r.Context(), a.ID, n); err != nil {
+	if err := s.Finanzen.DeleteYear(r.Context(), a, n); err != nil {
 		s.finErr(w, r, err)
 		return
 	}

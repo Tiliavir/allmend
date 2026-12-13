@@ -261,7 +261,7 @@ func (s *Server) awEdit(w http.ResponseWriter, r *http.Request, a account.Accoun
 	if !ok {
 		return
 	}
-	y, err := s.Commute.Repo.Get(r.Context(), a.ID, n)
+	y, err := s.Commute.Year(r.Context(), a, a.ID, n)
 	if errors.Is(err, commute.ErrNotFound) {
 		s.status(w, r, http.StatusNotFound)
 		return

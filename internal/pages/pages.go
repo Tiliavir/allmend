@@ -353,9 +353,10 @@ func (s *Service) SetRights(ctx context.Context, a account.Account, slug string,
 	return p, changed, s.Repo.SetRights(ctx, append([]Page{p}, changed...)...)
 }
 
-// Parent returns p's parent regardless of who may read it, ErrNotFound for a
-// top-level page. Callers show its title only to those who may read it.
-func (s *Service) Parent(ctx context.Context, p Page) (Page, error) {
+// Parent returns p's parent, the limit of p's rights, ErrNotFound for a
+// top-level page. It comes regardless of whether a may read it, but then
+// only with its rights: no slug, title or text.
+func (s *Service) Parent(ctx context.Context, a account.Account, p Page) (Page, error) {
 	if p.ParentID == "" {
 		return Page{}, ErrNotFound
 	}
@@ -367,7 +368,11 @@ func (s *Service) Parent(ctx context.Context, p Page) (Page, error) {
 	if i < 0 {
 		return Page{}, ErrNotFound
 	}
-	return all[i], nil
+	parent := all[i]
+	if !parent.CanRead(a) {
+		parent.Slug, parent.Title, parent.Body = "", "", ""
+	}
+	return parent, nil
 }
 
 // Move places the page below parentID ("" for the top level), right before
