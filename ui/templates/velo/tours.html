@@ -7,9 +7,12 @@
 <button class="button secondary" type="submit">Anzeigen</button>
 </form>
 {{if $d.Tours}}<div class="card table-wrap"><table class="tours">
-<thead><tr><th scope="col">Datum</th><th scope="col">Tour</th><th scope="col">Velo</th><th scope="col" class="num">km</th><th scope="col" class="num">Höhenm.</th></tr></thead>
-<tbody>{{range $d.Tours}}<tr><td>{{.Date}}</td><td><a href="/velo/touren/{{.ID}}">{{if .Title}}{{.Title}}{{else}}Tour{{end}}</a></td><td>{{.Bike}}</td><td class="num">{{num1 .DistanceKm}}</td><td class="num">{{if .ElevationM}}{{int .ElevationM}}{{else}}–{{end}}</td></tr>
+{{template "tourhead"}}
+<tbody>{{template "pendingtour" $d.Year}}{{range $d.Tours}}<tr><td>{{.Date}}</td><td><a href="/velo/touren/{{.ID}}">{{if .Title}}{{.Title}}{{else}}Tour{{end}}</a></td><td>{{.Bike}}</td><td class="num">{{num1 .DistanceKm}}</td><td class="num">{{if .ElevationM}}{{int .ElevationM}}{{else}}–{{end}}</td></tr>
 {{end}}</tbody>
 <tfoot><tr><th scope="row" colspan="3">{{len $d.Tours}} Touren</th><td class="num"><b>{{km $d.Km}}</b></td><td></td></tr></tfoot>
-</table></div>{{else}}<p class="muted">Keine Touren in {{$d.Year}}.</p>{{end}}
+</table></div>{{else}}<p class="muted" data-pending-empty>Keine Touren in {{$d.Year}}.</p>
+<div class="card table-wrap" hidden data-pending-list><table class="tours">
+{{template "tourhead"}}
+<tbody>{{template "pendingtour" $d.Year}}</tbody></table></div>{{end}}
 {{end}}

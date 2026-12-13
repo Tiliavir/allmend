@@ -148,6 +148,19 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; accent-
 .demo-banner { margin: 0; padding: 8px 16px; text-align: center; font-size: 14px; background: color-mix(in srgb, var(--ok) 14%, var(--surface)); border-bottom: 1px solid var(--border); }
 .flash.error { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
 .flash.offline { border-color: var(--border); background: color-mix(in srgb, var(--muted) 10%, var(--surface)); }
+.kopie-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 22px;
+  font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border);
+}
+.kopie-chip[hidden], [data-pending-list][hidden], [data-pending-empty][hidden] { display: none; }
+.kopie-chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.kopie-chip[data-zustand="offline"] { border-color: #c98a12; }
+.kopie-chip[data-zustand="offline"]::before { background: #c98a12; }
+.kopie-chip[data-zustand="neu"] { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--surface)); }
+.kopie-chip[data-zustand="neu"]::before { background: var(--ok); }
+tr.pending td { color: var(--muted); font-style: italic; }
+.pending-badge { font-style: normal; }
 .outbox-link {
   display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 10px; font-size: 14px;
   color: var(--text); text-decoration: none; border: 1px solid var(--border);

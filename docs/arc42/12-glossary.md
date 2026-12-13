@@ -70,6 +70,17 @@ _Avoid_: skin, mode
 
 ## Offline
 
+**Kopie** (copy):
+A page kept on one device, shown at once (**Kopie zuerst**) or while the
+server is unreachable. The chip in the header shows its time.
+_Avoid_: cache (in the UI), snapshot, Stand (for the page itself)
+
+**Kopie zuerst** / **Server zuerst** / **Nur online** (copy first / server
+first / online only):
+How a page is shown: from the **Kopie** at once and checked in the
+background; from the server and the **Kopie** only offline; never offline.
+_Avoid_: offline first, network first, cache first (in docs about one view)
+
 **Outbox**:
 The list on one device of form submissions made while the server was
 unreachable, waiting to be sent.

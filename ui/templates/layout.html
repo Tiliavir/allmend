@@ -20,7 +20,7 @@
 {{if .Account}}<nav class="nav" aria-label="Module">
 {{range .Nav}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>
 {{end}}</nav>
-<div class="user">{{if not .Demo}}<a class="outbox-link" href="/offline" hidden data-outbox></a>{{end}}<details>
+<div class="user">{{if not .Demo}}<button type="button" class="kopie-chip" hidden data-kopie aria-live="polite"></button><a class="outbox-link" href="/offline" hidden data-outbox></a>{{end}}<details>
 <summary><span class="avatar" aria-hidden="true">{{.Initial}}</span><span class="name">{{.Account.DisplayName}}</span></summary>
 <div class="menu">
 <a href="/konto">Konto</a>

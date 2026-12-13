@@ -82,10 +82,10 @@ Tapping it reloads. A current page shows no chip. (variant B, stated,
 An entry saved offline also shows on the matching list page — Velo tours,
 Ausgaben of the group, Arbeitswege — marked "noch nicht übertragen", until it
 is transferred; like haken. (stated, 2026-12-13) The list template carries a
-`<template>` for such a row, so the server still defines the HTML; the worker
-only fills in the values of the outbox entry (as text, never as HTML) and
-inserts the rows into the page it serves from the copy and into the page from
-the server while the entry waits. A rejected entry shows as "nicht
+`<template>` for such a row, so the server still defines the HTML; the page
+script (`pending.js`) asks the worker for the entries and only fills in their
+values (as text, never as HTML) — on a copy and on a page from the server
+alike, while the entry waits. A rejected entry shows as "nicht
 übertragen" with a link to correct it.
 
 ## Why
