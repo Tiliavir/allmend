@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { Allmend, login } from "./allmend";
+import { Allmend, login, person } from "./allmend";
 
 // ADRs offline and offline-first: pages from the copy on the device (at once
 // for Kopie zuerst, else while the server is unreachable), an outbox for the
@@ -150,6 +150,36 @@ test("an entry saved offline shows in its list until it is transferred", async (
   await page.reload();
   await expect(outboxLink(page)).toBeHidden();
   await expect(page.getByRole("link", { name: "Unterwegs erfasst" })).toBeVisible();
+  await expect(page.getByText("noch nicht übertragen")).toBeHidden();
+});
+
+test("an expense saved offline shows in its group until it is transferred", async ({ page }) => {
+  const kim = await person(page, app, "kim@example.org", "Kim", ["ausgaben"]);
+  const r = await page.request.post(`${app.url}/ausgaben`, { form: { name: "Unterwegs", person: kim }, maxRedirects: 0 });
+  expect(r.status()).toBe(303);
+  const group = (r.headers().location ?? "").split("?")[0];
+  await page.request.get(`${app.url}${group}`); // takes the one-time message
+  await page.goto(`${app.url}${group}`);
+  await page.goto(`${app.url}${group}/neu`);
+  await app.stop();
+  await page.getByLabel("Datum").fill("2026-12-12");
+  await page.getByLabel("Beschreibung").fill("Bergbeizli");
+  await page.getByLabel("Betrag").fill("42.5");
+  await page.locator("label", { hasText: "Auswärts essen" }).click();
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.getByRole("heading", { name: "Offline gespeichert" })).toBeVisible();
+
+  // The group had no entries: its list appears just for the waiting one.
+  await page.goto(`${app.url}${group}`);
+  const row = page.getByRole("row", { name: /Bergbeizli/ });
+  await expect(row).toContainText("noch nicht übertragen");
+  await expect(row).toContainText("42,50 EUR");
+  await expect(row).toContainText("12.12.2026");
+
+  await app.start();
+  await page.reload();
+  await expect(outboxLink(page)).toBeHidden();
+  await expect(page.getByRole("link", { name: "Bergbeizli" })).toBeVisible();
   await expect(page.getByText("noch nicht übertragen")).toBeHidden();
 });
 

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import { type Page, request } from "@playwright/test";
 
 export const adminEmail = "admin@example.org";
 export const adminPassword = "e2e-password-0123";
@@ -107,4 +107,37 @@ export async function login(page: Page, app: Allmend): Promise<void> {
   });
   await page.reload();
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+}
+
+/**
+ * person makes a second, active account the way the family does it: the
+ * admin (logged in on page) invites it and sets a one-time password, and the
+ * person logs in once. Returns the account id.
+ */
+export async function person(page: Page, app: Allmend, email: string, name: string, modules: string[]): Promise<string> {
+  const form = new URLSearchParams({ email, name });
+  for (const m of modules) form.append("module", m);
+  const invited = await page.request.post(`${app.url}/verwaltung/konten`, {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    data: form.toString(),
+  });
+  if (!invited.ok()) throw new Error(`invite ${email}: ${invited.status()}`);
+  const html = await invited.text();
+  const row = html.split("<tr>").find((r) => r.includes(`<td>${email}</td>`));
+  const id = /\/verwaltung\/konten\/([^"/]+)"/.exec(row ?? "")?.[1];
+  if (!id) throw new Error(`invite ${email}: no account in the list`);
+
+  const reset = await page.request.post(`${app.url}/verwaltung/konten/${id}/passwort`);
+  const once = /<p class="secret">([^<]+)<\/p>/.exec(await reset.text())?.[1];
+  if (!once) throw new Error(`invite ${email}: no one-time password`);
+
+  // Logging in once makes the invited account active.
+  const other = await request.newContext();
+  try {
+    const r = await other.post(`${app.url}/anmelden`, { form: { email, password: once }, maxRedirects: 0 });
+    if (r.status() !== 303) throw new Error(`login ${email}: ${r.status()}`);
+  } finally {
+    await other.dispose();
+  }
+  return id;
 }
