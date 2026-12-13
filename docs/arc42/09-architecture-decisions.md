@@ -21,11 +21,11 @@
 | [Ausgaben (shared expenses, Splitwise replacement)](adr/ADR-20261109-ausgaben.md) | Accepted |
 | [Schiffe versenken: Seeminen and drag-and-drop setup](adr/ADR-20261111-sea-mines.md) | Proposed |
 | [Deleting accounts, colour scheme per account](adr/ADR-20261111-account-deletion-and-theme.md) | Proposed |
-| [Offline with a service worker and an outbox](adr/ADR-20261112-offline.md) | Accepted |
+| [Offline with a service worker and an outbox](adr/ADR-20261112-offline.md) | Accepted, partly superseded |
 | [End-to-end tests with Playwright](adr/ADR-20261113-playwright-e2e.md) | Accepted |
 | [Orte: trips, location history, heatmap](adr/ADR-20261115-orte.md) | Accepted |
 | [Markmap mind maps on pages](adr/ADR-20261115-markmap.md) | Accepted |
 | [Front-end libraries built, not checked in](adr/ADR-20261116-vendor-build.md) | Accepted |
 | [Subpages never readable by more than their parent](adr/ADR-20261121-page-rights-inheritance.md) | Accepted |
 | [SIX prices from EODHD](adr/ADR-20261121-six-prices-eodhd.md) | Accepted |
-| [Offline first, decided per view](adr/ADR-20261213-offline-first.md) | Proposed |
+| [Offline first, decided per view](adr/ADR-20261213-offline-first.md) | Accepted |

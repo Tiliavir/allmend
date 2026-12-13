@@ -1,6 +1,6 @@
 # ADR-20261213: Offline first, decided per view
 
-Status: Proposed
+Status: Accepted (2026-12-13)
 
 Extends [ADR offline](ADR-20261112-offline.md). Once accepted, it replaces
 that ADR's "Reading offline: network first"; outbox, scope of the offline
@@ -31,7 +31,7 @@ in the background. There is no client-side data model (unchanged).
 
 A view without a copy on this device always comes from the server.
 
-### Per view (proposal)
+### Per view (accepted as proposed, stated 2026-12-13)
 
 | View | Strategy | Why |
 | --- | --- | --- |
@@ -78,6 +78,16 @@ server is unreachable, "Neu – aktualisieren" when a newer page waits.
 Tapping it reloads. A current page shows no chip. (variant B, stated,
 2026-12-13)
 
+### Outbox entries in lists
+An entry saved offline also shows on the matching list page — Velo tours,
+Ausgaben of the group, Arbeitswege — marked "noch nicht übertragen", until it
+is transferred; like haken. (stated, 2026-12-13) The list template carries a
+`<template>` for such a row, so the server still defines the HTML; the worker
+only fills in the values of the outbox entry (as text, never as HTML) and
+inserts the rows into the page it serves from the copy and into the page from
+the server while the entry waits. A rejected entry shows as "nicht
+übertragen" with a link to correct it.
+
 ## Why
 - Every view that can be stale without harm is immediate, online too. (stated)
 - Edit forms with versions stay Server zuerst: a stale version would turn a
@@ -91,4 +101,4 @@ Tapping it reloads. A current page shows no chip. (variant B, stated,
   comparison; e2e tests for each strategy.
 - Online, a Kopie-zuerst view can show older data for a moment; the age
   display makes that visible.
-- Open questions: [OPEN.md](../../../OPEN.md#offline-first-adr-20261213).
+- List templates of the three offline forms get a row `<template>`.
