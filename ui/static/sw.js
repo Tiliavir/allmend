@@ -25,6 +25,7 @@ const PAGES = `allmend-${CONFIG.version}`;
 const TIMEOUT_MS = 8000; // until a server that was reachable counts as unreachable
 const GRACE_MS = 1000; // how long a page waits for a server that was unreachable
 const KONTO = "Allmend-Konto";
+const BACKGROUND = "Allmend-Hintergrund"; // a request of the worker itself, not of a person
 const writes = CONFIG.writes.map((r) => new RegExp(r));
 const copyFirst = CONFIG.copyFirst.map((r) => new RegExp(r));
 const entryPath = /^\/offline\/eintrag\/(\d+)$/;
@@ -119,7 +120,7 @@ async function precache() {
   }
   for (const path of CONFIG.pages) {
     try {
-      const res = await fetch(path, { credentials: "same-origin", cache: "no-store" });
+      const res = await fetch(path, { credentials: "same-origin", cache: "no-store", headers: { [BACKGROUND]: "1" } });
       const konto = res.headers.get(KONTO);
       if (res.status === 200 && konto) {
         await cache.put(path, res);
@@ -340,7 +341,11 @@ function refreshAll() {
       const since = drops;
       let res;
       try {
-        res = await within(server(req.url, { credentials: "same-origin", cache: "no-store", redirect: "manual" }), await wait());
+        // Allmend-Hintergrund: nobody looks at it, so it is no visit (Ausgaben marks).
+        res = await within(
+          server(req.url, { credentials: "same-origin", cache: "no-store", redirect: "manual", headers: { [BACKGROUND]: "1" } }),
+          await wait(),
+        );
       } catch (e) {
         if (e instanceof Unreachable) return;
         throw e;

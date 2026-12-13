@@ -36,9 +36,26 @@ type Repository interface {
 	Recurring(ctx context.Context, member, groupID, id string) (Recurring, error)
 	InsertRecurring(ctx context.Context, member string, r Recurring) error
 	UpdateRecurring(ctx context.Context, member string, r Recurring, want int) error
-	DeleteRecurring(ctx context.Context, member, groupID, id string, want int) error
+	DeleteRecurring(ctx context.Context, member, groupID, id string, want int, at time.Time) error
 	// Book stores es and r (its new Next and Version) if r is still at want.
 	Book(ctx context.Context, member string, r Recurring, want int, es []Entry) error
+
+	// Every write above records the new version ("Änderung") in the same
+	// transaction; the database refuses one that is not recorded.
+
+	// Changes lists who changed what and when in the group (all versions).
+	Changes(ctx context.Context, member, groupID string) ([]ChangeRef, error)
+	// EntryVersions lists every version of the given entries of the group,
+	// deleted ones included, oldest first per entry.
+	EntryVersions(ctx context.Context, member, groupID string, ids []string) ([]EntryVersion, error)
+	// RecurringVersions does the same for recurring expenses, ended ones included.
+	RecurringVersions(ctx context.Context, member, groupID string, ids []string) ([]RecurringVersion, error)
+	// Deleted lists the deleted entries of the group as their last version,
+	// latest deletion first.
+	Deleted(ctx context.Context, member, groupID string) ([]EntryVersion, error)
+
+	Visit(ctx context.Context, member, groupID string) (Visit, error)
+	SaveVisit(ctx context.Context, member, groupID string, v Visit) error
 }
 
 // Service implements the use cases for the acting account. Module access
@@ -261,7 +278,88 @@ func (s *Service) SaveRecurring(ctx context.Context, a account.Account, r Recurr
 
 // DeleteRecurring ends a recurring expense; booked entries stay.
 func (s *Service) DeleteRecurring(ctx context.Context, a account.Account, groupID, id string, version int) error {
-	return s.Repo.DeleteRecurring(ctx, a.ID, groupID, id, version)
+	return s.Repo.DeleteRecurring(ctx, a.ID, groupID, id, version, s.now())
+}
+
+// Visit returns a's last visit of the group. With open, a opens the group
+// now: the visit moves on (see Visit.Next) and is stored.
+func (s *Service) Visit(ctx context.Context, a account.Account, groupID string, open bool) (Visit, error) {
+	v, err := s.Repo.Visit(ctx, a.ID, groupID)
+	if err != nil || !open {
+		return v, err
+	}
+	v = v.Next(s.now())
+	return v, s.Repo.SaveVisit(ctx, a.ID, groupID, v)
+}
+
+// News lists what the other members changed in the group since seen:
+// entries and recurring expenses a has not seen in their current state.
+func (s *Service) News(ctx context.Context, a account.Account, groupID string, seen time.Time) (News, error) {
+	n := News{Since: seen}
+	refs, err := s.Repo.Changes(ctx, a.ID, groupID)
+	if err != nil {
+		return n, err
+	}
+	var eids, rids []string
+	for _, c := range refs {
+		if !c.At.After(seen) || c.By == a.ID {
+			continue
+		}
+		if c.Recurring && !slices.Contains(rids, c.ID) {
+			rids = append(rids, c.ID)
+		} else if !c.Recurring && !slices.Contains(eids, c.ID) {
+			eids = append(eids, c.ID)
+		}
+	}
+	if len(eids) > 0 {
+		vs, err := s.Repo.EntryVersions(ctx, a.ID, groupID, eids)
+		if err != nil {
+			return n, err
+		}
+		for _, one := range splitBy(vs, func(v EntryVersion) string { return v.ID }) {
+			if x, ok := NewsOfEntry(one, a.ID, seen); ok {
+				n.Entries = append(n.Entries, x)
+			}
+		}
+	}
+	if len(rids) > 0 {
+		vs, err := s.Repo.RecurringVersions(ctx, a.ID, groupID, rids)
+		if err != nil {
+			return n, err
+		}
+		for _, one := range splitBy(vs, func(v RecurringVersion) string { return v.ID }) {
+			if x, ok := NewsOfRecurring(one, a.ID, seen); ok {
+				n.Recurrings = append(n.Recurrings, x)
+			}
+		}
+	}
+	slices.SortStableFunc(n.Entries, func(x, y EntryNews) int { return y.At.Compare(x.At) })
+	slices.SortStableFunc(n.Recurrings, func(x, y RecurringNews) int { return y.At.Compare(x.At) })
+	return n, nil
+}
+
+// splitBy cuts xs (sorted by key) into runs of the same key.
+func splitBy[T any](xs []T, key func(T) string) [][]T {
+	var out [][]T
+	for i := 0; i < len(xs); {
+		j := i + 1
+		for j < len(xs) && key(xs[j]) == key(xs[i]) {
+			j++
+		}
+		out = append(out, xs[i:j])
+		i = j
+	}
+	return out
+}
+
+// EntryHistory lists every version of an entry of a's group, deleted or
+// not, oldest first.
+func (s *Service) EntryHistory(ctx context.Context, a account.Account, groupID, entryID string) ([]EntryVersion, error) {
+	vs, err := s.Repo.EntryVersions(ctx, a.ID, groupID, []string{entryID})
+	if err == nil && len(vs) == 0 {
+		err = ErrNotFound
+	}
+	return vs, err
 }
 
 // Import reads a Splitwise export into an empty group of a and returns the

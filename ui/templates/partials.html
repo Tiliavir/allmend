@@ -44,13 +44,18 @@
 {{end}}</div>
 <p class="muted small">Bei „gleich“ bekommen Rundungsrappen zuerst die, die nicht bezahlt haben. Feste Beträge müssen den Betrag ergeben.</p>
 </fieldset>{{end}}
-{{define "agrow"}}<tr{{if eq .Kind "zahlung"}} class="payment"{{end}}><td>{{dateDE .Date}}</td>
-<td><a href="/ausgaben/{{.GroupID}}/eintraege/{{.ID}}">{{if .Description}}{{.Description}}{{else}}Zahlung{{end}}</a>{{if .Category}} {{template "agcat" .Category}}{{end}}{{if .RecurringID}} <span class="badge">monatlich</span>{{end}}</td>
+{{define "agrow"}}{{$gone := eq .Mark "geloescht"}}<tr{{with .Class}} class="{{.}}"{{end}}><td>{{if $gone}}<s>{{dateDE .Date}}</s>{{else}}{{dateDE .Date}}{{end}}</td>
+<td><a href="/ausgaben/{{.GroupID}}/eintraege/{{.ID}}">{{if $gone}}<s>{{end}}{{if .Description}}{{.Description}}{{else}}Zahlung{{end}}{{if $gone}}</s>{{end}}</a>{{if .Category}} {{template "agcat" .Category}}{{end}}{{if .RecurringID}} <span class="badge">monatlich</span>{{end}}{{if .Mark}} <span class="ag-pill ag-k-{{.Mark}}">{{.MarkLabel}}</span>{{end}}</td>
 <td>{{if .Unsplit}}–{{else}}{{.Payer}}{{end}}</td>
 <td>{{if eq .Kind "zahlung"}}→ {{.Receiver}}{{else if .Unsplit}}<span class="muted">nicht geteilt</span>{{else}}{{.For}}{{end}}</td>
-<td class="num">{{money .Amount .Currency}}</td>
-<td class="num {{gaincls .Mine}}">{{if .Mine}}{{money .Mine .Currency}}{{else}}–{{end}}</td></tr>
-{{end}}
+<td class="num">{{if $gone}}<s>{{money .Amount .Currency}}</s>{{else}}{{money .Amount .Currency}}{{end}}</td>
+<td class="num {{if not $gone}}{{gaincls .Mine}}{{end}}">{{if and .Mine (not $gone)}}{{money .Mine .Currency}}{{else}}–{{end}}</td></tr>
+{{if .Mark}}<tr class="ag-diffrow ag-k-{{.Mark}}"><td colspan="6"><span class="ag-diff">{{template "agdiff" .Diff}}<span class="ag-by">{{.Who}}</span></span></td></tr>
+{{end}}{{end}}
+{{define "agdiff"}}{{range .}}{{.Label}} <del>{{.Old}}</del> → <ins>{{.New}}</ins> · {{end}}{{end}}
+{{define "agversions"}}{{if .}}<details class="card" open><summary>Änderungen ({{len .}})</summary>
+<ul class="ag-chg">{{range .}}<li{{if .Mark}} class="ag-k-{{.Mark}}"{{end}}><span class="what"><span class="ag-diff"><b>{{.Label}}</b></span>{{if .State}}<span class="ag-diff">{{.State}}</span>{{end}}{{range .Diff}}<span class="ag-diff">{{.Label}} <del>{{.Old}}</del> → <ins>{{.New}}</ins></span>{{end}}<span class="ag-by">{{.When}}</span></span><span class="muted small">Version {{.Version}}</span></li>
+{{end}}</ul></details>{{end}}{{end}}
 {{define "agcat"}}{{$c := agcat .}}<span class="ag-badge ag-c-{{$c.Main}}">{{agicon $c.Key}}{{$c.Name}}</span>{{end}}
 {{define "agpick"}}{{$cur := agcat .}}<fieldset class="ag-pick"><legend>Kategorie</legend>
 <details class="ag-picker"{{if not $cur.Main}} open{{end}}>

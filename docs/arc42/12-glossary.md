@@ -298,14 +298,17 @@ up to that point move to the archive. Always computed, never stored.
 _Avoid_: closed, paid off, erledigt
 
 **Änderung** (change):
-One recorded write of an **Eintrag**: erfasst, geändert, gelöscht or
-automatisch gebucht, with who and when. Kept for good; what changed is
-computed by comparing two versions.
+One recorded write of an **Eintrag** (erfasst, geändert, gelöscht,
+automatisch gebucht) or a **wiederkehrende** Ausgabe (erfasst, geändert,
+beendet), with who and when. Kept for good; what changed is computed by
+comparing two versions. In the lists marked *neu*, *geändert* or
+*gelöscht* until the next **Letzter Besuch**.
 _Avoid_: Aktivität, Verlauf (that is Orte), Log, edit
 
 **Letzter Besuch** (last visit):
 Per **Mitglied** and **Gruppe**: the moment up to which **Änderungen** count
-as seen. Not an **Aufenthalt** in Orte.
+as seen. Opening the group starts a visit; openings within 30 minutes
+belong to it. Not an **Aufenthalt** in Orte.
 _Avoid_: zuletzt gelesen, last read
 
 **Wiederkehrend** (recurring):

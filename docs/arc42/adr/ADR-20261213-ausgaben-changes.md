@@ -81,6 +81,19 @@ flowchart LR
   D --> P[group page marks, group list,<br/>entry history]
 ```
 
+## Implementation notes (2026-12-13)
+- The triggers check that the recorded version has the same values as the
+  row written, not only that it exists. The trigger on entry updates
+  ignores `recurring_id` alone: ending a recurring expense clears it in its
+  booked entries (`ON DELETE SET NULL`), which is no change of them.
+- Times are compared in Go, not as strings in SQL (RFC 3339 with
+  nanoseconds does not sort as text).
+- The service worker renews the copies on the device with the header
+  `Allmend-Hintergrund`; such a request is no visit (ADR offline-first:
+  the copies are renewed on every start, without anyone looking).
+- Deleted entries: in the archive (view "Gelöschte") and on their own page,
+  read-only, with all versions.
+
 ## Why
 An overwrite cannot be made transparent afterwards; only keeping every
 version can. A snapshot per version (instead of a field-level log) keeps

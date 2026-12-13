@@ -25,6 +25,7 @@ func All() []db.Migration {
 		{Version: 13, Name: "offline_requests", Up: db.SQL(v13)},
 		{Version: 14, Name: "orte", Up: v14},
 		{Version: 15, Name: "page_rights_inheritance", Up: v15},
+		{Version: 16, Name: "expense_changes", Up: v16},
 	}
 }
 

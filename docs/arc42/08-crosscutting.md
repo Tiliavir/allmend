@@ -13,7 +13,9 @@ not re-check it.
 
 Backup before every migration, one transaction per start, optimistic locking
 (`version`) on every editable record, confirmations for deletes, revisions for
-pages. See the ADR on migrations and backup.
+pages, every version of an Ausgaben entry and recurring expense (append-only,
+enforced by triggers; ADR ausgaben-changes). See the ADR on migrations and
+backup.
 
 ## Access
 

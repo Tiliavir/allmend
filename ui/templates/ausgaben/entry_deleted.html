@@ -1,0 +1,14 @@
+{{define "content"}}
+{{$d := .Data}}{{$g := $d.Group}}{{$e := $d.Row}}
+<div class="page-title"><h1>{{.Title}}</h1><a class="button secondary" href="/ausgaben/{{$g.ID}}/archiv?zeigen=geloescht">Alle gelöschten</a></div>
+<p class="muted small"><a href="/ausgaben/{{$g.ID}}">{{$g.Name}}</a> · gelöscht von {{$d.Who}}. Er bleibt hier, nur zum Lesen, und zählt nicht für den Saldo.</p>
+<div class="card"><dl class="ag-facts">
+<dt>Datum</dt><dd>{{dateDE $e.Date}}</dd>
+<dt>{{if eq $e.Kind "zahlung"}}Notiz{{else}}Beschreibung{{end}}</dt><dd>{{if $e.Description}}{{$e.Description}}{{else}}–{{end}}</dd>
+{{if $e.Category}}<dt>Kategorie</dt><dd>{{template "agcat" $e.Category}}</dd>{{end}}
+<dt>Betrag</dt><dd>{{money $e.Amount $e.Currency}}</dd>
+<dt>Bezahlt</dt><dd>{{if $e.Unsplit}}–{{else}}{{$e.Payer}}{{end}}</dd>
+<dt>{{if eq $e.Kind "zahlung"}}An{{else}}Für{{end}}</dt><dd>{{if eq $e.Kind "zahlung"}}{{$e.Receiver}}{{else if $e.Unsplit}}nicht geteilt{{else}}{{$e.For}}{{end}}</dd>
+</dl></div>
+{{template "agversions" $d.Versions}}
+{{end}}

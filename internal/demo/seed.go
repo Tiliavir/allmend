@@ -423,6 +423,12 @@ func (s *seeder) game(a, b account.Account, v schiffe.Variant, turns int) error 
 // ── ausgaben ──────────────────────────────────────────
 
 func (s *seeder) ausgaben(f *family) error {
+	// Two days ago: the group and its history. Anna looked at it the day
+	// after; then Ben changed things, which her next visit marks.
+	now := s.Ausgaben.Now
+	defer func() { s.Ausgaben.Now = now }()
+	at := func(ago time.Duration) { s.Ausgaben.Now = func() time.Time { return now().Add(-ago) } }
+	at(48 * time.Hour)
 	g, err := s.Ausgaben.CreateGroup(s.ctx, f.anna, "Haushalt", []string{f.ben.ID})
 	if err != nil {
 		return err
@@ -495,6 +501,59 @@ func (s *seeder) ausgaben(f *family) error {
 			}
 			if _, err := s.Ausgaben.SaveEntry(s.ctx, payer, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Payment, Date: cut, Description: "Ausgleich",
 				Amount: t.Amount, Currency: t.Currency, PaidBy: t.From, Shares: []ausgaben.Share{{AccountID: t.To, Amount: t.Amount}}}); err != nil {
+				return err
+			}
+		}
+	}
+	at(36 * time.Hour)
+	if _, err := s.Ausgaben.Visit(s.ctx, f.anna, g.ID, true); err != nil {
+		return err
+	}
+	at(3 * time.Hour)
+	return s.benChanges(f, g, cut)
+}
+
+// benChanges: since Anna's last visit Ben added, changed and deleted entries,
+// raised the electricity and corrected the ski pass (CHF).
+func (s *seeder) benChanges(f *family, g ausgaben.Group, cut string) error {
+	v, err := s.Ausgaben.Open(s.ctx, f.ben, g.ID)
+	if err != nil {
+		return err
+	}
+	var open []ausgaben.Entry // Anna's open EUR expenses, newest first
+	var ski ausgaben.Entry
+	for _, e := range v.Entries {
+		switch {
+		case e.Description == "Skipass":
+			ski = e
+		case e.Currency == "EUR" && e.Kind == ausgaben.Expense && e.Date > cut && e.RecurringID == "" && e.PaidBy == f.anna.ID:
+			open = append(open, e)
+		}
+	}
+	if len(open) < 2 || ski.ID == "" {
+		return fmt.Errorf("demo: too few entries to change (%d)", len(open))
+	}
+	if _, err := s.Ausgaben.SaveEntry(s.ctx, f.ben, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(1), Description: "Coop",
+		Category: "groceries", Amount: 84_30, Currency: "EUR", PaidBy: f.ben.ID, Shares: ausgaben.Equal(g, 84_30, f.ben.ID, g.Members)}); err != nil {
+		return err
+	}
+	e := open[0]
+	e.Amount += 9_00
+	e.Shares = ausgaben.Equal(g, e.Amount, e.PaidBy, g.Members)
+	if _, err := s.Ausgaben.SaveEntry(s.ctx, f.ben, e); err != nil {
+		return err
+	}
+	if err := s.Ausgaben.DeleteEntry(s.ctx, f.ben, g.ID, open[1].ID, open[1].Version); err != nil {
+		return err
+	}
+	ski.Amount, ski.Shares = 204_00, []ausgaben.Share{{AccountID: f.anna.ID, Amount: 116_00}, {AccountID: f.ben.ID, Amount: 88_00}}
+	if _, err := s.Ausgaben.SaveEntry(s.ctx, f.ben, ski); err != nil {
+		return err
+	}
+	for _, r := range v.Recurrings {
+		if r.Description == "Strom" {
+			r.Amount, r.Shares = 89_00, ausgaben.Equal(g, 89_00, r.PaidBy, g.Members)
+			if _, err := s.Ausgaben.SaveRecurring(s.ctx, f.ben, r); err != nil {
 				return err
 			}
 		}
