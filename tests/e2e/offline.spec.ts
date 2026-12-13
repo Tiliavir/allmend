@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { Allmend, login } from "./allmend";
 
-// ADR offline: cached pages while the server is unreachable, an outbox for
-// the three offline forms, a visible error everywhere else.
+// ADRs offline and offline-first: pages from the copy on the device (at once
+// for Kopie zuerst, else while the server is unreachable), an outbox for the
+// three offline forms, a visible error everywhere else.
 const app = new Allmend(8191);
 
 test.describe.configure({ mode: "serial" });
@@ -13,14 +14,24 @@ test.beforeEach(async ({ page }) => {
   await login(page, app);
 });
 
-const outboxLink = (page: import("@playwright/test").Page) => page.locator("[data-outbox]");
+type Page = import("@playwright/test").Page;
+const outboxLink = (page: Page) => page.locator("[data-outbox]");
+const chip = (page: Page) => page.locator("[data-kopie]");
+/** tour saves a tour directly on the server, past the worker (another device). */
+async function tour(page: Page, date: string, title: string): Promise<void> {
+  // Following the redirect also takes the one-time message ("Gespeichert").
+  const r = await page.request.post(`${app.url}/velo/touren`, { form: { date, km: "10", title } });
+  expect(r.ok()).toBe(true);
+}
+/** reloadedByItself: the page replaced itself with a newer one (ADR offline-first). */
+const reloadedByItself = (page: Page) => page.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith("allmend-neu:")));
 
 test("pages opened before are readable offline, others say so", async ({ page }) => {
   await page.goto(`${app.url}/velo`);
   await app.stop();
 
   await page.goto(`${app.url}/velo`);
-  await expect(page.getByRole("status")).toContainText("Offline – Stand vom");
+  await expect(chip(page)).toContainText("Offline ·");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
   await page.goto(`${app.url}/finanzen`);
@@ -44,7 +55,7 @@ test("a tour entered offline is transferred once the server is back", async ({ p
   await app.start();
   await page.goto(`${app.url}/velo/touren?jahr=2026`);
   await expect(outboxLink(page)).toBeHidden();
-  await page.reload();
+  // The transfer changed Velo: the page replaces itself.
   await expect(page.getByText("Offline-Runde")).toBeVisible();
 });
 
@@ -53,14 +64,14 @@ test("a server that does not answer slows down only the first page", async ({ pa
   await page.goto(`${app.url}/velo/touren/neu`);
   await app.hang();
 
-  // The first page waits until the server counts as unreachable …
+  // The first check waits until the server counts as unreachable …
   await page.goto(`${app.url}/velo`);
-  await expect(page.getByRole("status")).toContainText("Offline – Stand vom");
+  await expect(chip(page)).toContainText("Offline ·", { timeout: 12_000 });
 
   // … after that, pages and offline forms answer from the device at once.
   const started = Date.now();
   await page.goto(`${app.url}/velo/touren/neu`);
-  await expect(page.getByRole("status")).toContainText("Offline – Stand vom");
+  await expect(chip(page)).toContainText("Offline ·");
   await page.getByLabel("Datum").fill("2026-12-13");
   await page.getByLabel("Distanz (km)").fill("8");
   await page.getByLabel("Titel").fill("Funkloch-Runde");
@@ -71,10 +82,87 @@ test("a server that does not answer slows down only the first page", async ({ pa
   // Back online: the first page is current again and the tour is transferred.
   await app.start();
   await page.goto(`${app.url}/velo/touren?jahr=2026`);
-  await expect(page.getByRole("status")).toBeHidden();
+  await expect(chip(page)).toBeHidden();
   await expect(outboxLink(page)).toBeHidden();
-  await page.reload();
   await expect(page.getByText("Funkloch-Runde")).toBeVisible();
+});
+
+test("a Kopie-zuerst page shows the copy at once and replaces it with a newer one", async ({ page }) => {
+  await tour(page, "2024-05-01", "Vorher");
+  await page.goto(`${app.url}/velo/touren?jahr=2024`);
+  await tour(page, "2024-06-01", "Andernorts erfasst"); // behind the worker's back
+
+  await page.goto(`${app.url}/velo/touren?jahr=2024`);
+  await expect(page.getByRole("link", { name: "Andernorts erfasst" })).toBeVisible();
+  expect(await reloadedByItself(page)).toBe(true);
+  await expect(chip(page)).toBeHidden();
+});
+
+test("a page with typed input is not replaced; the chip offers the newer one", async ({ page }) => {
+  await page.goto(`${app.url}/velo/touren/neu`);
+  await app.stop();
+  await page.getByLabel("Datum").fill("2026-10-10");
+  await page.getByLabel("Distanz (km)").fill("5");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(outboxLink(page)).toHaveText("1 nicht übertragen");
+
+  await page.goto(`${app.url}/velo/touren/neu`);
+  await page.getByLabel("Titel").fill("Halb ausgefüllt");
+  // Back online: the transfer changes Velo, so this page is outdated.
+  await app.start();
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect(outboxLink(page)).toBeHidden();
+  await expect(chip(page)).toHaveText("Neu – aktualisieren");
+  await expect(page.getByLabel("Titel")).toHaveValue("Halb ausgefüllt");
+  expect(await reloadedByItself(page)).toBe(false);
+});
+
+test("after saving, the list comes from the server", async ({ page }) => {
+  await tour(page, "2023-05-01", "Vorher");
+  await page.goto(`${app.url}/velo/touren?jahr=2023`);
+  await page.goto(`${app.url}/velo/touren/neu`);
+  await page.getByLabel("Datum").fill("2023-08-15");
+  await page.getByLabel("Distanz (km)").fill("55");
+  await page.getByLabel("Titel").fill("Gleich sichtbar");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await page.goto(`${app.url}/velo/touren?jahr=2023`);
+  await expect(page.getByRole("link", { name: "Gleich sichtbar" })).toBeVisible();
+  expect(await reloadedByItself(page)).toBe(false);
+});
+
+test("an entry saved offline shows in its list until it is transferred", async ({ page }) => {
+  await tour(page, "2022-04-01", "Vorher");
+  await page.goto(`${app.url}/velo/touren?jahr=2022`);
+  await page.goto(`${app.url}/velo/touren/neu`);
+  await app.stop();
+  await page.getByLabel("Datum").fill("2022-05-01");
+  await page.getByLabel("Distanz (km)").fill("21.5");
+  await page.getByLabel("Titel").fill("Unterwegs erfasst");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.getByRole("heading", { name: "Offline gespeichert" })).toBeVisible();
+
+  await page.goto(`${app.url}/velo/touren?jahr=2022`);
+  const row = page.getByRole("row", { name: /Unterwegs erfasst/ });
+  await expect(row).toContainText("noch nicht übertragen");
+  await expect(row).toContainText("21,5");
+
+  await app.start();
+  await page.reload();
+  await expect(outboxLink(page)).toBeHidden();
+  await expect(page.getByRole("link", { name: "Unterwegs erfasst" })).toBeVisible();
+  await expect(page.getByText("noch nicht übertragen")).toBeHidden();
+});
+
+test("every start of the app renews the copies on the device", async ({ page, context }) => {
+  await tour(page, "2021-03-01", "Vorher");
+  await page.goto(`${app.url}/velo/touren?jahr=2021`);
+  await tour(page, "2021-04-04", "Aufgefrischt");
+
+  const started = await context.newPage(); // a new start: its own session
+  await started.goto(`${app.url}/`);
+  await expect
+    .poll(() => started.evaluate(async (url) => (await (await caches.match(url))?.text()) ?? "", `${app.url}/velo/touren?jahr=2021`))
+    .toContain("Aufgefrischt");
 });
 
 test("a form that needs a connection is not kept offline", async ({ page }) => {

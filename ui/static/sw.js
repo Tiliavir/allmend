@@ -1,10 +1,17 @@
-// Allmend service worker (ADR offline). Served as /sw.js; the server
-// replaces the CONFIG line below (version, offline forms, CSP, offline pages).
+// Allmend service worker (ADRs offline and offline-first). Served as
+// /sw.js; the server replaces the CONFIG line below (version, offline forms,
+// Kopie-zuerst pages, CSP, offline pages).
 //
-// Online it changes nothing. Offline (network error, 502/503/504, timeout):
-// pages come from the cache, the forms in CONFIG.writes go to an outbox in
-// IndexedDB and are sent again later, in order, with Allmend-Vorgang and
-// Allmend-Konto. The server validates them like any other request.
+// Pages in CONFIG.copyFirst ("Kopie zuerst") come from the copy on the
+// device at once; the page then asks the worker to check it against the
+// server ("check"). Every other page is "Server zuerst": the server, its copy
+// only when the server is unreachable (network error, 502/503/504, timeout).
+// A page from a copy carries <meta name="allmend-kopie"> with the copy's time.
+// A successful POST drops the copies of its module, so the page after saving
+// comes from the server. The forms in CONFIG.writes go to an outbox in
+// IndexedDB while offline and are sent again later, in order, with
+// Allmend-Vorgang and Allmend-Konto. The server validates them like any
+// other request.
 //
 // Speed: static files never change within a version, so they come from the
 // cache first. Once the server was unreachable (remembered across restarts
@@ -19,6 +26,7 @@ const TIMEOUT_MS = 8000; // until a server that was reachable counts as unreacha
 const GRACE_MS = 1000; // how long a page waits for a server that was unreachable
 const KONTO = "Allmend-Konto";
 const writes = CONFIG.writes.map((r) => new RegExp(r));
+const copyFirst = CONFIG.copyFirst.map((r) => new RegExp(r));
 const entryPath = /^\/offline\/eintrag\/(\d+)$/;
 
 class Unreachable extends Error {}
@@ -220,46 +228,151 @@ async function asset(event, req) {
 }
 
 async function page(event, req) {
+  if (copyFirst.some((r) => r.test(new URL(req.url).pathname))) {
+    await dropping; // never a copy that is about to be dropped
+    const cached = await caches.match(req.url, { cacheName: PAGES });
+    if (cached) return fromCopy(cached, "kopie"); // the page asks for "check"
+  }
+  const since = drops;
   const res = server(req);
   try {
     const fresh = await within(res, await wait());
-    event.waitUntil(remember(req.url, fresh.clone()));
+    event.waitUntil(remember(req.url, fresh.clone(), since));
     return fresh;
   } catch (e) {
     if (!(e instanceof Unreachable)) throw e;
     // A late answer still refreshes the copy for the next visit.
-    event.waitUntil(res.then((late) => remember(req.url, late), () => {}));
+    event.waitUntil(res.then((late) => remember(req.url, late, since), () => {}));
     const cached = await caches.match(req.url, { cacheName: PAGES });
-    return cached ? withBanner(cached) : statusPage("nicht-verfuegbar", 503);
+    return cached ? fromCopy(cached, "offline") : statusPage("nicht-verfuegbar", 503);
   }
 }
 
+// keepable: a page of the logged-in account that may be kept as a copy.
+function keepable(res) {
+  return (
+    res.status === 200 &&
+    res.type === "basic" &&
+    !res.redirected &&
+    Boolean(res.headers.get(KONTO)) &&
+    !/no-store/.test(res.headers.get("Cache-Control") ?? "")
+  );
+}
+
+// pagesCache opens the cache only while it exists: logout deletes it
+// (Clear-Site-Data), and an answer that arrives later must not create it
+// again with the logged-out account's pages. Install creates it (precache).
+async function pagesCache() {
+  return (await caches.has(PAGES)) ? caches.open(PAGES) : null;
+}
+
+// drops counts dropModule calls: a page fetched before a drop may show the
+// data from before the save and must not be kept (see remember's since).
+let drops = 0;
+let dropping = Promise.resolve(); // the latest dropModule; pages wait for it
+
 // remember caches pages of the logged-in account; a new account drops all.
-async function remember(key, res) {
+// since is the value of drops when the request started.
+async function remember(key, res, since) {
+  if (!keepable(res) || since !== drops || !(await caches.has(PAGES))) return;
   const konto = res.headers.get(KONTO);
-  if (res.status !== 200 || res.type !== "basic" || !konto) return;
-  if (/no-store/.test(res.headers.get("Cache-Control") ?? "")) return;
   if ((await meta.get("konto")) !== konto) {
     await caches.delete(PAGES);
     await meta.set("konto", konto);
     await precache();
   }
-  await (await caches.open(PAGES)).put(key, res);
+  const cache = await caches.open(PAGES);
+  await cache.put(key, res);
+  // A drop that ran while this was written may have missed it: take it back.
+  if (since !== drops) await cache.delete(key);
 }
 
-const dateFmt = new Intl.DateTimeFormat("de-CH", {
-  timeZone: "Europe/Zurich",
-  day: "numeric",
-  month: "numeric",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+// isPage: a cached request that is a page (not a static file or an offline page).
+function isPage(req) {
+  const path = new URL(req.url).pathname;
+  return !path.startsWith("/static/") && path !== "/offline" && !path.startsWith("/offline/");
+}
 
-async function withBanner(cached) {
+// check compares the copy of url with the server: "aktuell" (same page, its
+// time renewed), "neu" (the server's page differs or cannot be kept; the copy
+// is replaced or dropped) or "offline". It never throws for an unreachable
+// server.
+async function check(url) {
+  const since = drops;
+  let res;
+  try {
+    res = await within(server(url, { credentials: "same-origin", cache: "no-store", redirect: "manual" }), await wait());
+  } catch (e) {
+    if (!(e instanceof Unreachable)) throw e;
+    return { type: "kopie", state: "offline" };
+  }
+  const cache = await pagesCache();
+  if (!cache) return { type: "kopie", state: "neu" }; // logged out meanwhile
+  const cached = await cache.match(url);
+  if (!keepable(res)) {
+    await cache.delete(url); // the next visit asks the server (login, deleted, …)
+    return { type: "kopie", state: "neu" };
+  }
+  const copy = res.clone();
+  const same = cached !== undefined && (await cached.text()) === (await res.text());
+  await remember(url, copy, since);
+  if (since !== drops) {
+    await dropping; // saved meanwhile: the reload must not find the old copy
+    return { type: "kopie", state: "neu" };
+  }
+  return { type: "kopie", state: same ? "aktuell" : "neu" };
+}
+
+// refreshAll renews every copy on this device, one after another (to spare
+// a weak connection); it stops at an unreachable server.
+let refreshing = null;
+function refreshAll() {
+  refreshing ??= (async () => {
+    const cache = await pagesCache();
+    if (!cache) return;
+    for (const req of await cache.keys()) {
+      if (!isPage(req)) continue;
+      const since = drops;
+      let res;
+      try {
+        res = await within(server(req.url, { credentials: "same-origin", cache: "no-store", redirect: "manual" }), await wait());
+      } catch (e) {
+        if (e instanceof Unreachable) return;
+        throw e;
+      }
+      if (keepable(res)) await remember(req.url, res, since);
+      else if (since === drops) await cache.delete(req);
+    }
+  })().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+// dropModule removes the copies of the module that path belongs to
+// (its first segment), so its pages come from the server next time.
+async function dropModule(path) {
+  const prefix = `/${path.split("/")[1]}`;
+  drops++;
+  const run = (async () => {
+    const cache = await pagesCache();
+    if (!cache) return;
+    for (const req of await cache.keys()) {
+      const p = new URL(req.url).pathname;
+      if (isPage(req) && (p === prefix || p.startsWith(`${prefix}/`))) await cache.delete(req);
+    }
+  })();
+  dropping = dropping.then(() => run).catch(() => {});
+  await run;
+  return prefix;
+}
+
+// fromCopy serves a copy and tells the page its time and state ("kopie":
+// to be checked, "offline": the server was unreachable).
+async function fromCopy(cached, state) {
   const date = new Date(cached.headers.get("Date") ?? Date.now());
-  const banner = `<p class="flash offline" role="status">Offline – Stand vom ${dateFmt.format(date)}</p>`;
-  const html = (await cached.text()).replace("<main>", `<main>\n${banner}`);
+  const tag = `<meta name="allmend-kopie" content="${date.toISOString()}" data-zustand="${state}">`;
+  const html = (await cached.text()).replace("<head>", `<head>\n${tag}`);
   return new Response(html, { status: 200, headers: cached.headers });
 }
 
@@ -303,6 +416,8 @@ async function post(event, req) {
     if (!(e instanceof Unreachable)) throw e;
     return keep();
   }
+  // Saved (POST/redirect/GET): the module's pages come from the server next.
+  if (res.type === "opaqueredirect") await dropModule(path);
   // A corrected rejected entry was sent and accepted (POST/redirect/GET).
   if (replaces && res.type === "opaqueredirect") {
     await outbox.del(replaces);
@@ -339,6 +454,7 @@ function replay() {
 async function send() {
   const konto = await meta.get("konto");
   let result = "ok";
+  const changed = new Set(); // modules whose data the transfer changed
   for (const e of await outbox.all()) {
     if (e.state !== "wartet" || e.konto !== konto) continue;
     let res;
@@ -359,6 +475,7 @@ async function send() {
     }
     if (res.type === "opaqueredirect") {
       await outbox.del(e.id);
+      changed.add(await dropModule(new URL(e.url).pathname));
       continue;
     }
     if (res.status === 401) {
@@ -371,6 +488,9 @@ async function send() {
     await outbox.put(e);
   }
   await notify(result);
+  if (changed.size > 0) {
+    for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ type: "geaendert", modules: [...changed] });
+  }
   return result;
 }
 
@@ -391,6 +511,16 @@ async function notify(result) {
   for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage(s);
 }
 
+// pending lists the outbox entries of the current account with their form
+// fields, for the list pages that show them (ADR offline-first).
+async function pending() {
+  const konto = await meta.get("konto");
+  const entries = (await outbox.all())
+    .filter((e) => e.konto === konto)
+    .map((e) => ({ id: e.id, path: new URL(e.url).pathname, state: e.state, fields: Object.fromEntries(new URLSearchParams(e.body)) }));
+  return { type: "pending", entries };
+}
+
 async function entryAnswer(id) {
   const e = await outbox.get(id);
   const headers = { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": CONFIG.csp };
@@ -404,6 +534,12 @@ self.addEventListener("message", (event) => {
   const msg = event.data ?? {};
   const work = (async () => {
     if (msg.type === "replay") return summary(await replay());
+    if (msg.type === "check") return check(String(msg.url));
+    if (msg.type === "refresh") {
+      await refreshAll();
+      return { type: "refreshed" };
+    }
+    if (msg.type === "pending") return pending();
     if (msg.type === "discard") {
       await outbox.del(Number(msg.id));
       await notify();

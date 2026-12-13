@@ -34,6 +34,49 @@ var offlineWrites = []string{
 	"POST /velo/touren",            // Velo-Tour erfassen
 }
 
+// offlineCopyFirst are the pages shown from the copy on the device at once
+// and checked against the server in the background (ADR offline-first,
+// "Kopie zuerst"). Every other page is "Server zuerst": the server, its copy
+// only when it is unreachable. Not listed means Server zuerst, so a new view
+// is never stale by accident. Edit forms stay off this list: they carry
+// versions or stored values.
+var offlineCopyFirst = []string{
+	"GET /{$}",
+	"GET /seiten",
+	"GET /seiten/neu",
+	"GET /seiten/{slug}",
+	"GET /velo",
+	"GET /velo/touren",
+	"GET /velo/touren/neu",
+	"GET /velo/velos",
+	"GET /velo/velos/neu",
+	"GET /velo/velos/{id}",
+	"GET /velo/velos/{id}/reparaturen/neu",
+	"GET /ausgaben",
+	"GET /ausgaben/{g}",
+	"GET /ausgaben/{g}/archiv",
+	"GET /ausgaben/{g}/statistik",
+	"GET /ausgaben/{g}/neu",
+	"GET /ausgaben/{g}/wiederkehrend/neu",
+	"GET /arbeitswege",
+	"GET /arbeitswege/neu",
+	"GET /finanzen",
+	"GET /finanzen/anlagen/neu",
+	"GET /finanzen/wertpapiere",
+	"GET /finanzen/wertpapiere/neu",
+	"GET /finanzen/wertpapiere/{id}",
+	"GET /finanzen/wertpapiere/{id}/transaktionen/neu",
+	"GET /finanzen/wertpapiere/{id}/dividenden/neu",
+	"GET /finanzen/entwicklung",
+	"GET /finanzen/diversifikation",
+	"GET /finanzen/verlauf",
+	"GET /finanzen/verlauf/neu",
+	"GET /orte",
+	"GET /orte/reisen/{id}",
+	"GET /orte/verlauf",
+	"GET /orte/karte",
+}
+
 // offlineNeverPrefixes are paths the service worker neither caches nor serves offline.
 var offlineNeverPrefixes = []string{"/schiffe", "/anmelden", "/abmelden", "/sw.js", "/health"}
 
@@ -112,12 +155,13 @@ func (s *Server) offlineError(w http.ResponseWriter, r *http.Request, code int, 
 // ── service worker ────────────────────────────────────
 
 type swConfig struct {
-	Version string   `json:"version"`
-	Writes  []string `json:"writes"` // regular expressions over the path
-	Never   []string `json:"never"`  // path prefixes
-	CSP     string   `json:"csp"`
-	Pages   []string `json:"pages"`  // offline pages cached at install
-	Assets  []string `json:"assets"` // own static files cached at install
+	Version   string   `json:"version"`
+	Writes    []string `json:"writes"`    // regular expressions over the path
+	CopyFirst []string `json:"copyFirst"` // regular expressions over the path
+	Never     []string `json:"never"`     // path prefixes
+	CSP       string   `json:"csp"`
+	Pages     []string `json:"pages"`  // offline pages cached at install
+	Assets    []string `json:"assets"` // own static files cached at install
 }
 
 // swCache holds the built worker script (built once per server).
@@ -130,10 +174,18 @@ type swCache struct {
 var patternParam = regexp.MustCompile(`\{[^}]+\}`)
 
 // writeRegexps turns the offlineWrites patterns into path expressions for the worker.
-func writeRegexps() []string {
-	out := make([]string, 0, len(offlineWrites))
-	for _, p := range offlineWrites {
-		path := strings.TrimPrefix(p, "POST ")
+func writeRegexps() []string { return pathRegexps(offlineWrites) }
+
+// copyFirstRegexps turns the offlineCopyFirst patterns into path expressions for the worker.
+func copyFirstRegexps() []string { return pathRegexps(offlineCopyFirst) }
+
+// pathRegexps turns mux patterns ("METHOD /a/{x}") into anchored path
+// expressions; a wildcard matches one segment, {$} the end.
+func pathRegexps(patterns []string) []string {
+	out := make([]string, 0, len(patterns))
+	for _, p := range patterns {
+		_, path, _ := strings.Cut(p, " ")
+		path = strings.TrimSuffix(path, "{$}")
 		parts := patternParam.Split(path, -1)
 		for i := range parts {
 			parts[i] = regexp.QuoteMeta(parts[i])
@@ -185,7 +237,7 @@ func (s *Server) buildServiceWorker() ([]byte, error) {
 			assets = append(assets, "/static/"+e.Name())
 		}
 	}
-	cfg, err := json.Marshal(swConfig{Version: v, Writes: writeRegexps(), Never: offlineNeverPrefixes, CSP: csp, Pages: pages, Assets: assets})
+	cfg, err := json.Marshal(swConfig{Version: v, Writes: writeRegexps(), CopyFirst: copyFirstRegexps(), Never: offlineNeverPrefixes, CSP: csp, Pages: pages, Assets: assets})
 	if err != nil {
 		return nil, err
 	}

@@ -27,12 +27,11 @@
 </section>
 <section class="section" aria-labelledby="eintraege">
 <h2 id="eintraege">Einträge</h2>
-{{if not $d.Empty}}<div class="card table-wrap"><table class="entries">
+<div class="card table-wrap"{{if $d.Empty}} hidden data-pending-list{{end}}><table class="entries">
 <thead><tr><th scope="col">Datum</th><th scope="col">Beschreibung</th><th scope="col">Bezahlt</th><th scope="col">Für</th><th scope="col" class="num">Betrag</th><th scope="col" class="num">Für dich</th></tr></thead>
-<tbody>{{range $d.Rows}}{{template "agrow" .}}{{end}}
+<tbody><template data-pending-for="/ausgaben/{{$g.ID}}/eintraege"{{if $d.Currency}} data-pending-where="currency={{$d.Currency}}"{{end}}><tr class="pending"><td data-field="date" data-format="date">–</td><td><a data-pending-link data-field="description">Zahlung</a> <span class="badge pending-badge" data-pending-state></span></td><td>–</td><td>–</td><td class="num"><span data-field="amount" data-format="num2">–</span> <span data-field="currency"></span></td><td class="num">–</td></tr></template>{{range $d.Rows}}{{template "agrow" .}}{{end}}
 {{range $d.Settled}}<tr class="ag-settled"><td colspan="6">{{icon "check"}} {{.Currency}} ausgeglichen am {{dateDE .Date}} · <a href="/ausgaben/{{$g.ID}}/archiv?waehrung={{.Currency}}">{{.Count}} ältere {{if eq .Count 1}}Eintrag{{else}}Einträge{{end}}</a></td></tr>
-{{end}}{{if and (not $d.Rows) (not $d.Settled)}}<tr><td colspan="6" class="muted">Keine Einträge in {{$d.Currency}}.</td></tr>{{end}}</tbody></table></div>
-{{end}}
+{{end}}{{if and (not $d.Rows) (not $d.Settled) (not $d.Empty)}}<tr data-pending-empty><td colspan="6" class="muted">Keine Einträge in {{$d.Currency}}.</td></tr>{{end}}</tbody></table></div>
 {{if $d.Empty}}<details class="card"><summary>Aus Splitwise importieren</summary>
 <form class="stack" method="post" action="/ausgaben/{{$g.ID}}/import" enctype="multipart/form-data">
 <p class="muted small">CSV-Export einer Splitwise-Gruppe („Export as spreadsheet“). Geht nur, solange diese Gruppe leer ist. Jede Zeile wird geprüft, ebenso der Saldo am Ende der Datei; ein Fehler bricht den ganzen Import ab. Zeilen ohne Wirkung auf den Saldo kommen als „nicht geteilt“ herein – Splitwise exportiert dort nicht, wer bezahlt hat.</p>

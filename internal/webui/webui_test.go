@@ -498,6 +498,7 @@ func TestPagesRender(t *testing.T) {
 	pages["velo-velo"] = pageCase{admin, "/velo/velos/" + bikes[0].ID, 200}
 	pages["velo-velo-edit"] = pageCase{admin, "/velo/velos/" + bikes[0].ID + "/bearbeiten", 200}
 	pages["velo-reparatur"] = pageCase{admin, "/velo/reparaturen/" + reps[0].ID, 200}
+	pages["velo-reparatur-neu"] = pageCase{admin, "/velo/velos/" + bikes[0].ID + "/reparaturen/neu", 200}
 	kimAcc, _ := e.st.Accounts().ByEmail(context.Background(), "kim@example.org")
 	_ = e.st.Accounts().Update(context.Background(), func() account.Account { kimAcc.Status = account.Active; return kimAcc }())
 	r := e.post(admin, "/schiffe", url.Values{"gegner": {kimAcc.ID}, "variante": {"salve"}, "wasser": {"1"}})
@@ -518,6 +519,8 @@ func TestPagesRender(t *testing.T) {
 		pages[name] = pageCase{admin, path, 200}
 	}
 	dump := os.Getenv("ALLMEND_HTML_DUMP")
+	copyFirst := webui.CopyFirstRegexps()
+	covered := map[int]bool{}
 	for name, p := range pages {
 		r, body := e.get(p.c, p.path)
 		if r.StatusCode != p.code {
@@ -525,6 +528,20 @@ func TestPagesRender(t *testing.T) {
 		}
 		if strings.Contains(body, "style=") {
 			t.Errorf("%s: inline style violates the CSP", name)
+		}
+		// A Kopie-zuerst page is compared with its copy: the same data must
+		// render the same HTML, or every visit would count as "newer".
+		path, _, _ := strings.Cut(p.path, "?")
+		for i, re := range copyFirst {
+			if p.code == 200 && regexp.MustCompile(re).MatchString(path) {
+				covered[i] = true
+				if strings.Contains(r.Header.Get("Cache-Control"), "no-store") {
+					continue // a one-time message: never kept as a copy
+				}
+				if _, again := e.get(p.c, p.path); again != body {
+					t.Errorf("%s: Kopie-zuerst page renders differently each time: %s", name, firstDiff(body, again))
+				}
+			}
 		}
 		if name == "schiffe-aufstellung" && dump != "" {
 			// Also dump the running game: both fleets placed, a salvo fired.
@@ -541,6 +558,11 @@ func TestPagesRender(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dump, name+".html"), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
+		}
+	}
+	for i, p := range webui.OfflineCopyFirst {
+		if !covered[i] {
+			t.Errorf("%s: Kopie-zuerst page not in TestPagesRender", p)
 		}
 	}
 }
@@ -1283,4 +1305,14 @@ func TestCheckVendor(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "mermaid.min.js") || strings.Contains(err.Error(), "leaflet.js,") || !strings.Contains(err.Error(), "make vendor") {
 		t.Errorf("missing files: %v", err)
 	}
+}
+
+// firstDiff shows where two renderings of a page start to differ.
+func firstDiff(a, b string) string {
+	i := 0
+	for i < len(a) && i < len(b) && a[i] == b[i] {
+		i++
+	}
+	lo := max(0, i-60)
+	return fmt.Sprintf("%q vs %q", a[lo:min(len(a), i+60)], b[lo:min(len(b), i+60)])
 }

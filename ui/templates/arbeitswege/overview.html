@@ -14,6 +14,7 @@
 </form>
 {{if not $d.View}}<p class="muted">Noch keine Jahre erfasst.{{if $d.Own}} <a href="/arbeitswege/neu">Erstes Jahr anlegen</a>.{{end}}</p>
 {{else}}{{with $d.View}}
+{{if $d.Own}}<template data-pending-for="/arbeitswege/{{$d.Selected}}"><p class="flash offline">Änderungen an {{$d.Selected}}: <span data-pending-state></span> · <a data-pending-link>Ansehen</a></p></template>{{end}}
 <div class="stats">
 <div class="stat"><span class="label">Pendlerpauschale</span><span class="value">{{eur .TotalPendlerCents}}</span></div>
 <div class="stat"><span class="label">Homeoffice</span><span class="value">{{pct .TotalHomeOfficePct}}</span></div>
