@@ -23,7 +23,7 @@ function stateText(e) {
 }
 
 function render(s) {
-  if (!s || s.type !== "outbox") return;
+  if (s?.type !== "outbox") return;
   list.replaceChildren();
   for (const e of s.entries) {
     const li = tpl.content.firstElementChild.cloneNode(true);

@@ -25,7 +25,7 @@ export async function ask(msg) {
 let last = { waiting: 0, rejected: 0, result: "ok" };
 
 function show(s) {
-  if (!s || s.type !== "outbox") return;
+  if (s?.type !== "outbox") return;
   last = { ...s, result: s.result ?? last.result };
   if (!link) return;
   const n = s.waiting + s.rejected;

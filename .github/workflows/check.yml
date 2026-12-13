@@ -39,6 +39,14 @@ jobs:
         with:
           # Prebuilt binary; building it from source took ~70 s per run.
           version: v2.15.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      # JS/TS (ui/static, tests/e2e, tools/vendor): lint and format, biome.json.
+      - run: npx biome ci
 
   validate:
     name: W3C validation

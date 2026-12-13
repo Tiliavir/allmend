@@ -5,7 +5,7 @@
 const el = document.getElementById("karte");
 const src = document.getElementById("karte-daten");
 const L = globalThis.L;
-if (el && src && L && L.heatLayer) {
+if (el && src && L?.heatLayer) {
   const data = JSON.parse(src.textContent);
   const map = L.map(el, { scrollWheelZoom: false });
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -33,7 +33,7 @@ if (el && src && L && L.heatLayer) {
       e: clamp(b.getEast(), -180, 180).toFixed(5),
     });
     try {
-      const r = await fetch("/orte/karte/zellen?" + q, { credentials: "same-origin" });
+      const r = await fetch(`/orte/karte/zellen?${q}`, { credentials: "same-origin" });
       if (r.ok) heat.setLatLngs(points(await r.json()));
     } catch {
       // Offline: keep what is drawn.
