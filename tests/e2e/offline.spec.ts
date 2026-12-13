@@ -195,6 +195,21 @@ test("every start of the app renews the copies on the device", async ({ page, co
     .toContain("Aufgefrischt");
 });
 
+test("renewing the copies is marked as the worker's own request, no visit", async ({ page, context }) => {
+  // Opening an Ausgaben group counts as a visit and moves the marks of what
+  // others changed; the worker renewing its copies in the background must not.
+  const url = `${app.url}/velo/touren?jahr=2021`;
+  await tour(page, "2021-03-01", "Vorher");
+  await page.goto(url);
+  const renewals: string[] = [];
+  context.on("request", async (req) => {
+    if (req.serviceWorker() && req.url() === url) renewals.push((await req.allHeaders())["allmend-hintergrund"] ?? "");
+  });
+  const started = await context.newPage(); // a new start renews every copy
+  await started.goto(`${app.url}/`);
+  await expect.poll(() => renewals).toContain("1");
+});
+
 test("a form that needs a connection is not kept offline", async ({ page }) => {
   await page.goto(`${app.url}/velo/velos/neu`);
   await app.stop();

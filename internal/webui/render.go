@@ -186,13 +186,8 @@ var funcs = template.FuncMap{
 		out := money(int64(math.Round(float64(c)/100))*100, cur)
 		return strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(out, " "+cur), ",00"), ".00")
 	},
-	"eurf": func(f float64, cur string) string { return money(int64(math.Round(f*100)), cur) },
-	"dateDE": func(d string) string {
-		if len(d) != 10 {
-			return d
-		}
-		return d[8:10] + "." + d[5:7] + "." + d[:4]
-	},
+	"eurf":   func(f float64, cur string) string { return money(int64(math.Round(f*100)), cur) },
+	"dateDE": dateDE,
 	"statusLabel": func(s account.Status) string {
 		switch s {
 		case account.Invited:

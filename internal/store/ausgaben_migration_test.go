@@ -49,7 +49,7 @@ func v12Setup(t *testing.T, cats ...string) (*sql.DB, func() error) {
 			t.Fatalf("%s: %v", s, err)
 		}
 	}
-	return d, func() error { _, err := db.Migrate(ctx, d, all, opt); return err }
+	return d, func() error { _, err := db.Migrate(ctx, d, all[:12], opt); return err } // up to v12
 }
 
 func strs(t *testing.T, d *sql.DB, q string) []string {

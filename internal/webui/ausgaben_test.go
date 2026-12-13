@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,11 +70,12 @@ func flashOf(r *http.Response) string {
 	return ""
 }
 
-// agSeed creates a group with entries, a payment and a recurring expense and
+// agSeed creates a group with entries, a payment and a recurring expense,
+// then Kim adds, changes and deletes something (marks for the admin), and
 // returns the pages to render.
 func agSeed(t *testing.T, e *env, admin *http.Client) map[string]string {
 	t.Helper()
-	_, kimID := e.agLogin(admin, "kim.ag@example.org", "ausgaben")
+	kim, kimID := e.agLogin(admin, "kim.ag@example.org", "ausgaben")
 	r := e.post(admin, "/ausgaben", url.Values{"name": {"Haushalt"}, "person": {kimID}})
 	if r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("create group: %d", r.StatusCode)
@@ -102,6 +104,28 @@ func agSeed(t *testing.T, e *env, admin *http.Client) map[string]string {
 		t.Fatalf("entries: %d %v", len(es), err)
 	}
 	rs, _ := e.st.Ausgaben().Recurrings(context.Background(), aid, gid)
+	// Kim: a new entry, the market changed, the kiosk deleted, the recurring expense changed.
+	if r := e.post(kim, g+"/eintraege", url.Values{"art": {"ausgabe"}, "date": {"2026-01-14"}, "description": {"Bäckerei"}, "category": {"groceries"},
+		"amount": {"7,20"}, "currency": {"EUR"}, "paid_by": {kimID}, "aufteilung": {"gleich"}, "fuer": {aid, kimID}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("kim's expense: %d", r.StatusCode)
+	}
+	if r := e.post(admin, g+"/eintraege", url.Values{"art": {"ausgabe"}, "date": {"2026-01-13"}, "description": {"Kiosk"}, "category": {"groceries"},
+		"amount": {"3"}, "currency": {"EUR"}, "paid_by": {aid}, "aufteilung": {"gleich"}, "fuer": {aid, kimID}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("kiosk: %d", r.StatusCode)
+	}
+	now, _ := e.st.Ausgaben().Entries(context.Background(), aid, gid)
+	market, kiosk := es[1], now[0]
+	if r := e.post(kim, g+"/eintraege/"+market.ID, url.Values{"art": {"ausgabe"}, "version": {"1"}, "date": {"2026-01-10"}, "description": {"Wochenmarkt"}, "category": {"groceries"},
+		"amount": {"21,39"}, "currency": {"EUR"}, "paid_by": {kimID}, "aufteilung": {"gleich"}, "fuer": {aid, kimID}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("kim's change: %d", r.StatusCode)
+	}
+	if r := e.post(kim, g+"/eintraege/"+kiosk.ID+"/loeschen", url.Values{"version": {"1"}, "confirm": {"1"}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("kim's delete: %d", r.StatusCode)
+	}
+	if r := e.post(kim, g+"/wiederkehrend/"+rs[0].ID, url.Values{"version": {"1"}, "description": {"Strom"}, "category": {"electricity"}, "amount": {"95"}, "currency": {"EUR"},
+		"paid_by": {aid}, "aufteilung": {"gleich"}, "fuer": {aid, kimID}, "next": {rs[0].Next}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("kim's recurring change: %d", r.StatusCode)
+	}
 	return map[string]string{
 		"ausgaben":              "/ausgaben",
 		"ausgaben-gruppe":       g,
@@ -114,6 +138,9 @@ func agSeed(t *testing.T, e *env, admin *http.Client) map[string]string {
 		"ausgaben-zahlung-edit": g + "/eintraege/" + es[len(es)-1].ID,
 		"ausgaben-bearbeiten":   g + "/bearbeiten",
 		"ausgaben-archiv":       g + "/archiv",
+		"ausgaben-geloescht":    g + "/archiv?zeigen=geloescht",
+		"ausgaben-eintrag-weg":  g + "/eintraege/" + kiosk.ID,
+		"ausgaben-geaendert":    g + "/eintraege/" + market.ID,
 		"ausgaben-eur":          g + "?waehrung=EUR",
 		"ausgaben-statistik":    g + "/statistik",
 		"ausgaben-stat-ich":     g + "/statistik?sicht=ich&jahr=alle&waehrung=CHF&bereich=transportation",
@@ -293,5 +320,117 @@ func TestAusgaben(t *testing.T) {
 	v, err := (&ausgaben.Service{Repo: e.st.Ausgaben(), Accounts: e.st.Accounts()}).Open(context.Background(), kimAcc, strings.TrimPrefix(g2, "/ausgaben/"))
 	if err != nil || len(v.Entries) != 1 || v.Entries[0].PaidBy != kimID {
 		t.Fatalf("imported: %+v %v", v.Entries, err)
+	}
+}
+
+// TestAusgabenChanges: marks of what the others changed since the last
+// visit, the hint, the count in the list, versions and deleted entries.
+func TestAusgabenChanges(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 3, 2, 8, 0, 0, 0, time.UTC).UnixNano())
+	tick := func(d time.Duration) { clock.Add(int64(d)) }
+	e.web.Ausgaben.Now = func() time.Time { return time.Unix(0, clock.Load()).UTC() }
+	admin := e.loginAdmin()
+	kim, kimID := e.agLogin(admin, "kim@example.org", "ausgaben")
+	aid := adminID(e)
+	g := e.post(admin, "/ausgaben", url.Values{"name": {"WG"}, "person": {kimID}}).Header.Get("Location")
+	gid := strings.TrimPrefix(g, "/ausgaben/")
+	expense := func(c *http.Client, path, version, desc, amount string) {
+		t.Helper()
+		v := url.Values{"art": {"ausgabe"}, "date": {"2026-03-01"}, "description": {desc}, "category": {"movies"}, "amount": {amount}, "currency": {"EUR"},
+			"paid_by": {aid}, "aufteilung": {"gleich"}, "fuer": {aid, kimID}}
+		if version != "" {
+			v.Set("version", version)
+		}
+		if r := e.post(c, path, v); r.StatusCode != http.StatusSeeOther {
+			t.Fatalf("%s: %d", desc, r.StatusCode)
+		}
+	}
+	expense(admin, g+"/eintraege", "", "Kino", "45,45")
+	expense(admin, g+"/eintraege", "", "Tankstelle", "62")
+	es, _ := e.st.Ausgaben().Entries(context.Background(), aid, gid)
+	kino, tank := es[1], es[0]
+	if es[1].Description != "Kino" {
+		kino, tank = es[0], es[1]
+	}
+	tick(time.Hour)
+	if _, body := e.get(admin, g); strings.Contains(body, "Seit deinem letzten Besuch") || strings.Contains(body, "ag-pill") {
+		t.Error("own entries marked")
+	}
+
+	// Kim changes the cinema, deletes the petrol station and adds one.
+	tick(time.Hour)
+	expense(kim, g+"/eintraege/"+kino.ID, "1", "Kino", "54,45")
+	if r := e.post(kim, g+"/eintraege/"+tank.ID+"/loeschen", url.Values{"version": {"1"}, "confirm": {"1"}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("delete: %d", r.StatusCode)
+	}
+	expense(kim, g+"/eintraege", "", "Pizza", "30")
+
+	tick(time.Hour)
+	if _, body := e.get(admin, "/ausgaben"); !strings.Contains(body, "3 Änderungen seit deinem letzten Besuch") {
+		t.Error("list without count")
+	}
+	_, body := e.get(admin, g)
+	for _, want := range []string{
+		"Seit deinem letzten Besuch</b> (Mo 02.03., 09:00): 3 Einträge (1 neu, 1 geändert, 1 gelöscht), von kim",
+		"Betrag <del>45,45 EUR</del> → <ins>54,45 EUR</ins>",
+		`<span class="ag-pill ag-k-geloescht">gelöscht</span>`,
+		`<s>Tankstelle</s>`,
+		`<span class="ag-pill ag-k-neu">neu</span>`,
+		"kim, Mo 02.03., 10:00",
+		// Kino +4,50 (the admin paid more), Tankstelle −31,00, Pizza +15,00.
+		`dein Saldo <b class="neg">−11,50 EUR</b>`,
+		`href="/ausgaben/` + gid + `/archiv?zeigen=geloescht">Gelöschte</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("group page lacks %q", want)
+		}
+	}
+	// Kim sees none of her own changes.
+	if _, body := e.get(kim, g); strings.Contains(body, "ag-pill") {
+		t.Error("kim sees her own changes marked")
+	}
+	// Reloading within the visit keeps the marks; the worker renewing its
+	// copy is no visit at all.
+	tick(10 * time.Minute)
+	if _, body := e.get(admin, g); !strings.Contains(body, "Seit deinem letzten Besuch") {
+		t.Error("marks gone on reload")
+	}
+	before, _ := e.st.Ausgaben().Visit(context.Background(), aid, gid)
+	tick(2 * time.Hour)
+	req, _ := http.NewRequest(http.MethodGet, e.srv.URL+g, nil)
+	req.Header.Set("Allmend-Hintergrund", "1")
+	if r, err := admin.Do(req); err != nil || r.StatusCode != 200 {
+		t.Fatalf("background: %v", err)
+	}
+	if after, _ := e.st.Ausgaben().Visit(context.Background(), aid, gid); after != before {
+		t.Errorf("background request moved the visit: %+v → %+v", before, after)
+	}
+	// The next visit: seen.
+	if _, body := e.get(admin, g); strings.Contains(body, "Seit deinem letzten Besuch") || strings.Contains(body, "ag-pill") {
+		t.Error("marks after the next visit")
+	}
+
+	// The entry page lists the versions; a deleted entry stays readable.
+	if _, body := e.get(admin, g+"/eintraege/"+kino.ID); !strings.Contains(body, "Änderungen (2)") || !strings.Contains(body, "kim hat geändert") {
+		t.Error("versions missing")
+	}
+	r, body := e.get(admin, g+"/eintraege/"+tank.ID)
+	if r.StatusCode != 200 || !strings.Contains(body, "Gelöschter Eintrag") || !strings.Contains(body, "kim hat gelöscht") || strings.Contains(body, "Speichern") {
+		t.Errorf("deleted entry page: %d", r.StatusCode)
+	}
+	if _, body := e.get(admin, g+"/archiv?zeigen=geloescht"); !strings.Contains(body, "Tankstelle") || strings.Contains(body, "Kino") {
+		t.Error("archive of deleted entries")
+	}
+	if r, _ := e.get(admin, g+"/archiv?zeigen=alles"); r.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown view: %d", r.StatusCode)
+	}
+	// A deleted entry cannot be changed.
+	v := url.Values{"art": {"ausgabe"}, "version": {"2"}, "date": {"2026-03-01"}, "description": {"x"}, "category": {"movies"}, "amount": {"1"}, "currency": {"EUR"},
+		"paid_by": {aid}, "aufteilung": {"gleich"}, "fuer": {aid}}
+	if r := e.post(admin, g+"/eintraege/"+tank.ID, v); r.StatusCode != http.StatusNotFound {
+		t.Errorf("save deleted: %d", r.StatusCode)
 	}
 }

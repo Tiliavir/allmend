@@ -1,0 +1,272 @@
+package store_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tiliavir/allmend/internal/ausgaben"
+	"github.com/tiliavir/allmend/internal/db"
+	"github.com/tiliavir/allmend/internal/migrations"
+)
+
+// TestAusgabenNews: what others changed since the last visit, and nothing
+// that one did oneself.
+func TestAusgabenNews(t *testing.T) {
+	t.Parallel()
+	s, svc, acc := ausgabenSetup(t)
+	ctx := context.Background()
+	anna, ben := acc["anna"], acc["ben"]
+	clock := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	svc.Now = func() time.Time { return clock }
+	tick := func(d time.Duration) { clock = clock.Add(d) }
+
+	g, err := svc.CreateGroup(ctx, anna, "Haushalt", []string{ben.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expense := func(who string, desc string, amount int64) ausgaben.Entry {
+		return ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: "2026-03-01", Description: desc, Category: "groceries",
+			Amount: amount, Currency: "EUR", PaidBy: who, Shares: ausgaben.Equal(g, amount, who, g.Members)}
+	}
+	tick(time.Minute)
+	kino, err := svc.SaveEntry(ctx, anna, expense(anna.ID, "Kino", 45_45))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tank, err := svc.SaveEntry(ctx, anna, expense(anna.ID, "Tankstelle", 62_00))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := svc.SaveRecurring(ctx, ben, ausgaben.Recurring{GroupID: g.ID, Description: "Strom", Category: "electricity", Amount: 79_00, Currency: "EUR",
+		PaidBy: ben.ID, Shares: ausgaben.Equal(g, 79_00, ben.ID, g.Members), Day: 28, Next: "2026-03-28"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Anna's first opening: Ben's recurring expense is new to her, her own entries are not.
+	tick(time.Hour)
+	v, err := svc.Visit(ctx, anna, g.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := svc.News(ctx, anna, g.ID, v.SeenAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(n.Entries) != 0 || len(n.Recurrings) != 1 || n.Recurrings[0].Mark != ausgaben.New {
+		t.Fatalf("first visit: %+v", n)
+	}
+
+	// An hour later Ben adds, changes and deletes; Anna changes one herself.
+	tick(time.Hour)
+	coop, err := svc.SaveEntry(ctx, ben, expense(ben.ID, "Coop", 84_30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kino.Amount, kino.Shares = 54_45, ausgaben.Equal(g, 54_45, anna.ID, g.Members)
+	if kino, err = svc.SaveEntry(ctx, ben, kino); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteEntry(ctx, ben, g.ID, tank.ID, tank.Version); err != nil {
+		t.Fatal(err)
+	}
+	rec.Amount, rec.Shares = 86_00, ausgaben.Equal(g, 86_00, ben.ID, g.Members)
+	if rec, err = svc.SaveRecurring(ctx, ben, rec); err != nil {
+		t.Fatal(err)
+	}
+	own, err := svc.SaveEntry(ctx, anna, expense(anna.ID, "Markt", 10_00))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Her next visit shows Ben's changes; reloading within it keeps them.
+	tick(time.Hour)
+	if v, err = svc.Visit(ctx, anna, g.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	tick(10 * time.Minute)
+	if v2, _ := svc.Visit(ctx, anna, g.ID, true); !v2.SeenAt.Equal(v.SeenAt) {
+		t.Fatalf("same visit moved seen: %v → %v", v.SeenAt, v2.SeenAt)
+	}
+	if n, err = svc.News(ctx, anna, g.ID, v.SeenAt); err != nil {
+		t.Fatal(err)
+	}
+	marks := map[string]ausgaben.Mark{}
+	for _, x := range n.Entries {
+		marks[x.Now.Description] = x.Mark
+		if !slices.Equal(x.By, []string{ben.ID}) {
+			t.Errorf("%s by %v", x.Now.Description, x.By)
+		}
+	}
+	if len(marks) != 3 || marks["Coop"] != ausgaben.New || marks["Kino"] != ausgaben.Changed || marks["Tankstelle"] != ausgaben.Deleted {
+		t.Fatalf("marks %v", marks)
+	}
+	if x, _ := n.Entry(kino.ID); x.Old.Amount != 45_45 || x.Now.Amount != 54_45 || !slices.Equal(x.Fields, []ausgaben.Field{ausgaben.FAmount, ausgaben.FShares}) {
+		t.Errorf("kino diff: %+v", x)
+	}
+	if _, ok := n.Entry(own.ID); ok {
+		t.Error("own entry marked")
+	}
+	if len(n.Recurrings) != 1 || n.Recurrings[0].Mark != ausgaben.Changed || !slices.Equal(n.Recurrings[0].Fields, []ausgaben.Field{ausgaben.FAmount, ausgaben.FShares}) {
+		t.Errorf("recurring: %+v", n.Recurrings)
+	}
+	// Coop −42,15; Kino: Anna gets 27,23 instead of 22,73 back (+4,50); Tankstelle no longer +31,00.
+	if eff := n.Effect(anna.ID); eff["EUR"] != -42_15+4_50-31_00 || len(eff) != 1 {
+		t.Errorf("effect %v", eff)
+	}
+	// Ben sees nothing of his own, but Anna's entry.
+	vb, _ := svc.Visit(ctx, ben, g.ID, false)
+	nb, _ := svc.News(ctx, ben, g.ID, vb.SeenAt)
+	if len(nb.Entries) != 1 || nb.Entries[0].Now.ID != own.ID || len(nb.Recurrings) != 0 { // Markt; he changed Kino and Tankstelle last
+		t.Errorf("ben: %d entries %d recurring", len(nb.Entries), len(nb.Recurrings))
+	}
+
+	// The next visit: seen.
+	tick(2 * time.Hour)
+	if v, err = svc.Visit(ctx, anna, g.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ = svc.News(ctx, anna, g.ID, v.SeenAt); n.Len() != 0 {
+		t.Errorf("after the next visit: %+v", n)
+	}
+	_ = coop
+
+	// A booking is news as its entries (automatically), not as a change of the recurring expense.
+	clock = time.Date(2026, 3, 29, 9, 0, 0, 0, time.UTC)
+	if _, err := svc.Open(ctx, ben, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	tick(time.Hour)
+	if v, err = svc.Visit(ctx, anna, g.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	n, _ = svc.News(ctx, anna, g.ID, v.SeenAt)
+	if len(n.Entries) != 1 || n.Entries[0].Mark != ausgaben.New || !slices.Equal(n.Entries[0].By, []string{""}) || len(n.Recurrings) != 0 {
+		t.Errorf("booking: %+v", n)
+	}
+
+	// History of an entry, deleted ones included; the deleted list.
+	h, err := svc.EntryHistory(ctx, anna, g.ID, tank.ID)
+	if err != nil || len(h) != 2 || h[0].Action != ausgaben.Create || h[1].Action != ausgaben.Delete || h[1].By != ben.ID || h[1].Amount != 62_00 || len(h[1].Shares) != 2 {
+		t.Fatalf("history %+v %v", h, err)
+	}
+	if del, err := s.Ausgaben().Deleted(ctx, anna.ID, g.ID); err != nil || len(del) != 1 || del[0].ID != tank.ID {
+		t.Errorf("deleted %+v %v", del, err)
+	}
+	// Ending a recurring expense is recorded; its booked entries stay unchanged.
+	if err := svc.DeleteRecurring(ctx, ben, g.ID, rec.ID, rec.Version+1); err != nil {
+		t.Fatal(err)
+	}
+	rv, err := s.Ausgaben().RecurringVersions(ctx, anna.ID, g.ID, []string{rec.ID})
+	if err != nil || rv[len(rv)-1].Action != ausgaben.Delete || rv[len(rv)-1].By != ben.ID {
+		t.Errorf("ended: %+v %v", rv, err)
+	}
+	// Others see nothing of a group they are not in.
+	if _, err := svc.Visit(ctx, acc["kim"], g.ID, false); !errors.Is(err, ausgaben.ErrNotFound) {
+		t.Errorf("kim visit: %v", err)
+	}
+	if _, err := s.Ausgaben().Changes(ctx, acc["kim"].ID, g.ID); !errors.Is(err, ausgaben.ErrNotFound) {
+		t.Errorf("kim changes: %v", err)
+	}
+	// A stale write is a conflict, not a duplicate version.
+	stale := kino
+	stale.Version--
+	if _, err := svc.SaveEntry(ctx, anna, stale); !errors.Is(err, ausgaben.ErrConflict) {
+		t.Errorf("stale save: %v", err)
+	}
+}
+
+// TestExpenseChangesMigration: v16 records a baseline of everything and a
+// visit per member; afterwards nothing changes unrecorded.
+func TestExpenseChangesMigration(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ctx := context.Background()
+	d, err := db.Open(ctx, dir+"/allmend.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	opt := db.Options{BackupDir: dir + "/backup"}
+	all := migrations.All()
+	if _, err := db.Migrate(ctx, d, all[:15], opt); err != nil {
+		t.Fatal(err)
+	}
+	ts := "2026-01-01T00:00:00Z"
+	for _, q := range []string{
+		`INSERT INTO accounts (id, email, status, created_at, updated_at) VALUES ('a','a@example.org','active','` + ts + `','` + ts + `'), ('b','b@example.org','active','` + ts + `','` + ts + `')`,
+		`INSERT INTO expense_groups (id, name, created_by, created_at, updated_at) VALUES ('g','G','a','` + ts + `','` + ts + `')`,
+		`INSERT INTO expense_members (group_id, account_id, position) VALUES ('g','a',0), ('g','b',1)`,
+		`INSERT INTO expense_recurring (id, group_id, description, category, amount, currency, paid_by, day, next_date, version, created_by, created_at, updated_at)
+		 VALUES ('r','g','Strom','electricity',100,'EUR','a',1,'2026-02-01',3,'a','` + ts + `','2026-01-05T00:00:00Z')`,
+		`INSERT INTO expense_recurring_shares (recurring_id, group_id, account_id, amount) VALUES ('r','g','a',50), ('r','g','b',50)`,
+		`INSERT INTO expense_entries (id, group_id, kind, date, description, category, amount, currency, paid_by, recurring_id, version, created_by, created_at, updated_by, updated_at)
+		 VALUES ('e','g','ausgabe','2026-01-02','Markt','groceries',100,'EUR','a','r',2,'a','` + ts + `','b','2026-01-03T00:00:00Z')`,
+		`INSERT INTO expense_shares (entry_id, group_id, account_id, amount) VALUES ('e','g','a',50), ('e','g','b',50)`,
+		`INSERT INTO expense_entries (id, group_id, kind, date, description, category, amount, currency, paid_by, version, created_by, created_at, updated_by, updated_at, deleted_at, deleted_by)
+		 VALUES ('x','g','zahlung','2026-01-02','','',70,'EUR','b',2,'b','` + ts + `','b','` + ts + `','2026-01-04T00:00:00Z','a')`,
+		`INSERT INTO expense_shares (entry_id, group_id, account_id, amount) VALUES ('x','g','a',70)`,
+	} {
+		if _, err := d.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if _, err := db.Migrate(ctx, d, all, opt); err != nil {
+		t.Fatal(err)
+	}
+	if got := strs(t, d, `SELECT entry_id || ' v' || version || ' ' || action || ' ' || account_id || ' ' || at FROM expense_changes ORDER BY entry_id`); !slices.Equal(got,
+		[]string{"e v2 baseline b 2026-01-03T00:00:00Z", "x v2 baseline a 2026-01-04T00:00:00Z"}) {
+		t.Errorf("entry baselines %v", got)
+	}
+	if got := strs(t, d, `SELECT entry_id || ' v' || version || ' ' || account_id || '=' || amount FROM expense_change_shares ORDER BY 1`); !slices.Equal(got,
+		[]string{"e v2 a=50", "e v2 b=50", "x v2 a=70"}) {
+		t.Errorf("share baselines %v", got)
+	}
+	if got := strs(t, d, `SELECT recurring_id || ' v' || version || ' ' || action || ' ' || (SELECT count(*) FROM expense_recurring_change_shares) FROM expense_recurring_changes`); !slices.Equal(got,
+		[]string{"r v3 baseline 2"}) {
+		t.Errorf("recurring baselines %v", got)
+	}
+	if got := strs(t, d, `SELECT account_id || ' ' || (seen_at = opened_at) FROM expense_visits ORDER BY 1`); !slices.Equal(got, []string{"a 1", "b 1"}) {
+		t.Errorf("visits %v", got)
+	}
+	refused := func(name, q, msg string) {
+		t.Helper()
+		if _, err := d.ExecContext(ctx, q); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%s: not refused (%v)", name, err)
+		}
+	}
+	refused("unrecorded update", `UPDATE expense_entries SET amount = 200, version = 3 WHERE id = 'e'`, "change not recorded")
+	refused("unrecorded insert", `INSERT INTO expense_entries (id, group_id, kind, date, description, category, amount, currency, paid_by, version, created_by, created_at, updated_by, updated_at)
+		 VALUES ('n','g','ausgabe','2026-01-02','x','groceries',100,'EUR','a',1,'a','`+ts+`','a','`+ts+`')`, "change not recorded")
+	refused("unrecorded end", `DELETE FROM expense_recurring WHERE id = 'r'`, "end not recorded")
+	refused("rewrite history", `UPDATE expense_changes SET amount = 1`, "append-only")
+	refused("delete history", `DELETE FROM expense_change_shares`, "append-only")
+	refused("delete recurring history", `DELETE FROM expense_recurring_changes`, "append-only")
+	// A recorded end passes, and clearing recurring_id in its entries is no change of them.
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range []string{
+		`INSERT INTO expense_recurring_changes (recurring_id, version, group_id, action, account_id, at, description, category, amount, currency, paid_by, day, next_date)
+		 VALUES ('r',4,'g','delete','b','2026-01-06T00:00:00Z','Strom','electricity',100,'EUR','a',1,'2026-02-01')`,
+		`DELETE FROM expense_recurring WHERE id = 'r'`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var rec sql.NullString
+	if err := d.QueryRowContext(ctx, `SELECT recurring_id FROM expense_entries WHERE id = 'e'`).Scan(&rec); err != nil || rec.Valid {
+		t.Errorf("booked entry keeps %v (%v)", rec, err)
+	}
+}

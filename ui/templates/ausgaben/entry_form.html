@@ -26,6 +26,7 @@
 {{end}}
 <div class="actions"><button class="button" type="submit">Speichern</button></div>
 </form>
+{{template "agversions" $d.Versions}}
 {{if $e.ID}}<details class="card"><summary>Eintrag löschen</summary>
 <form class="stack" method="post" action="/ausgaben/{{$g.ID}}/eintraege/{{$e.ID}}/loeschen">
 <input type="hidden" name="version" value="{{$e.Version}}">

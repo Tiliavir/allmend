@@ -89,6 +89,7 @@ func (s *Server) agPeople(r *http.Request, a account.Account, g ausgaben.Group) 
 type agGroupItem struct {
 	ausgaben.Group
 	People string
+	News   int // changed since the viewer's last visit
 }
 
 type agListData struct {
@@ -118,7 +119,12 @@ func (s *Server) agListPage(w http.ResponseWriter, r *http.Request, a account.Ac
 		for _, p := range people {
 			names = append(names, p.Name)
 		}
-		d.Groups = append(d.Groups, agGroupItem{g, strings.Join(names, ", ")})
+		news, err := s.agVisitAndNews(r, a, g.ID, false)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		d.Groups = append(d.Groups, agGroupItem{g, strings.Join(names, ", "), news.Len()})
 	}
 	all, err := s.Accounts.Repo.List(r.Context())
 	if err != nil {
@@ -211,10 +217,23 @@ func (s *Server) agSaveGroup(w http.ResponseWriter, r *http.Request, a account.A
 
 type agRow struct {
 	ausgaben.Entry
+	agMarks         // changed since the viewer's last visit
 	Payer, Receiver string
 	For             string // names of the people with a share
 	Mine            int64  // effect on the viewer's balance
 	Unsplit         bool
+}
+
+// Class is the row's CSS class.
+func (r agRow) Class() string {
+	var c []string
+	if r.Kind == ausgaben.Payment {
+		c = append(c, "payment")
+	}
+	if r.Mark != "" {
+		c = append(c, "ag-mark", "ag-k-"+string(r.Mark))
+	}
+	return strings.Join(c, " ")
 }
 
 type agBalance struct {
@@ -237,8 +256,12 @@ type agTransfer struct {
 
 type agRec struct {
 	ausgaben.Recurring
+	agMarks
 	Payer, For string
 }
+
+// MarkLabel is the pill text ("beendet" for an ended one).
+func (r agRec) MarkLabel() string { return agMarkLabel(r.Mark, true) }
 
 type agGroupData struct {
 	Group      ausgaben.Group
@@ -250,7 +273,9 @@ type agGroupData struct {
 	Currency   string   // filter; "" = all
 	Rows       []agRow  // open entries (after the last settled point)
 	Settled    []agSettled
-	Empty      bool // no entries at all: offer the import
+	Empty      bool    // no entries at all: offer the import
+	Hint       *agHint // what changed since the last visit; nil: nothing
+	Deleted    int     // deleted entries (archive)
 }
 
 type agSettled struct{ ausgaben.Settled }
@@ -305,6 +330,17 @@ func (s *Server) agGroup(w http.ResponseWriter, r *http.Request, a account.Accou
 		s.status(w, r, http.StatusNotFound)
 		return
 	}
+	news, err := s.agVisitAndNews(r, a, v.Group.ID, true)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	deleted, err := s.Ausgaben.Repo.Deleted(r.Context(), a.ID, v.Group.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	d.Deleted = len(deleted)
 	d.Currency = cur
 	for _, b := range v.Balances {
 		if cur != "" && b.Currency != cur {
@@ -322,14 +358,42 @@ func (s *Server) agGroup(w http.ResponseWriter, r *http.Request, a account.Accou
 		}
 	}
 	for _, x := range v.Recurrings {
-		d.Recurrings = append(d.Recurrings, agRec{Recurring: x, Payer: names[x.PaidBy], For: agFor(x.Shares, names)})
+		rec := agRec{Recurring: x, Payer: names[x.PaidBy], For: agFor(x.Shares, names)}
+		if n, ok := news.Recurring(x.ID); ok {
+			rec.agMarks = agMarks{Mark: n.Mark, Who: s.agWho(n.By, n.At, names)}
+			if n.Mark == ausgaben.Changed {
+				rec.Diff = agRecurringDiff(v.Group, n.Fields, n.Old, n.Now, names)
+			}
+		}
+		d.Recurrings = append(d.Recurrings, rec)
 	}
-	open, settled := ausgaben.SplitSettled(v.Entries)
-	for _, e := range open {
-		if cur == "" || e.Currency == cur {
-			d.Rows = append(d.Rows, agRowOf(e, a, names))
+	for _, n := range news.Recurrings { // ended since the last visit
+		if n.Mark == ausgaben.Deleted {
+			d.Recurrings = append(d.Recurrings, agRec{Recurring: n.Now, Payer: names[n.Now.PaidBy], For: agFor(n.Now.Shares, names),
+				agMarks: agMarks{Mark: n.Mark, Who: s.agWho(n.By, n.At, names)}})
 		}
 	}
+	open, settled := ausgaben.SplitSettled(v.Entries)
+	isOpen := map[string]bool{}
+	for _, e := range open {
+		isOpen[e.ID] = true
+		if cur == "" || e.Currency == cur {
+			d.Rows = append(d.Rows, s.agMarkedRow(e, a, v.Group, news, names))
+		}
+	}
+	// Entries deleted since the last visit stay in the list, struck through.
+	for _, n := range news.Entries {
+		if n.Mark == ausgaben.Deleted && (cur == "" || n.Now.Currency == cur) {
+			row := agRowOf(n.Now, a, names)
+			row.agMarks = s.agEntryMarks(v.Group, n, names)
+			i := slices.IndexFunc(d.Rows, func(x agRow) bool { return x.Date < n.Now.Date })
+			if i < 0 {
+				i = len(d.Rows)
+			}
+			d.Rows = slices.Insert(d.Rows, i, row)
+		}
+	}
+	d.Hint = s.agHintOf(a, v.Group, news, cur, isOpen, names)
 	for _, st := range settled {
 		if cur == "" || st.Currency == cur {
 			d.Settled = append(d.Settled, agSettled{Settled: st})
@@ -338,19 +402,32 @@ func (s *Server) agGroup(w http.ResponseWriter, r *http.Request, a account.Accou
 	s.agPage(w, r, http.StatusOK, "group", v.Group.Name, "", d)
 }
 
+// agMarkedRow is agRowOf with the marks of news.
+func (s *Server) agMarkedRow(e ausgaben.Entry, a account.Account, g ausgaben.Group, news ausgaben.News, names map[string]string) agRow {
+	row := agRowOf(e, a, names)
+	if n, ok := news.Entry(e.ID); ok {
+		row.agMarks = s.agEntryMarks(g, n, names)
+	}
+	return row
+}
+
 // ── archive ───────────────────────────────────────────
 
 type agArchiveData struct {
 	Group      ausgaben.Group
+	Show       string // "" settled entries, "geloescht" deleted ones
 	Currencies []string
 	Currency   string
 	Years      []string
 	Year       string // "" = all
 	Rows       []agRow
+	Settled    bool // there are settled entries
+	Deleted    int  // number of deleted entries
 }
 
 // agArchive lists the settled entries (before each currency's last even
-// point), filtered by currency and year.
+// point) or the deleted ones (?zeigen=geloescht, read-only, kept for good),
+// filtered by currency and year.
 func (s *Server) agArchive(w http.ResponseWriter, r *http.Request, a account.Account) {
 	v, err := s.Ausgaben.Open(r.Context(), a, r.PathValue("g"))
 	if err != nil {
@@ -358,6 +435,16 @@ func (s *Server) agArchive(w http.ResponseWriter, r *http.Request, a account.Acc
 		return
 	}
 	_, names, err := s.agPeople(r, a, v.Group)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	news, err := s.agVisitAndNews(r, a, v.Group.ID, false)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	deleted, err := s.Ausgaben.Repo.Deleted(r.Context(), a.ID, v.Group.ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -373,7 +460,21 @@ func (s *Server) agArchive(w http.ResponseWriter, r *http.Request, a account.Acc
 			done = append(done, e)
 		}
 	}
-	d := agArchiveData{Group: v.Group, Currencies: agCurrencies(done)}
+	d := agArchiveData{Group: v.Group, Show: r.URL.Query().Get("zeigen"), Settled: len(done) > 0, Deleted: len(deleted)}
+	gone := map[string]ausgaben.EntryVersion{}
+	switch d.Show {
+	case "":
+	case "geloescht":
+		done = done[:0]
+		for _, x := range deleted {
+			done = append(done, x.Entry)
+			gone[x.ID] = x
+		}
+	default:
+		s.status(w, r, http.StatusNotFound)
+		return
+	}
+	d.Currencies = agCurrencies(done)
 	cur, ok := agCurrencyFilter(r, d.Currencies)
 	if !ok {
 		s.status(w, r, http.StatusNotFound)
@@ -392,10 +493,18 @@ func (s *Server) agArchive(w http.ResponseWriter, r *http.Request, a account.Acc
 	}
 	for _, e := range done {
 		if (cur == "" || e.Currency == cur) && (d.Year == "" || strings.HasPrefix(e.Date, d.Year)) {
-			d.Rows = append(d.Rows, agRowOf(e, a, names))
+			row := s.agMarkedRow(e, a, v.Group, news, names)
+			if x, ok := gone[e.ID]; ok {
+				row.agMarks = agMarks{Mark: ausgaben.Deleted, Who: s.agWho([]string{x.By}, x.At, names)}
+			}
+			d.Rows = append(d.Rows, row)
 		}
 	}
-	s.agPage(w, r, http.StatusOK, "archive", "Ausgeglichene Einträge", "", d)
+	title := "Ausgeglichene Einträge"
+	if d.Show == "geloescht" {
+		title = "Gelöschte Einträge"
+	}
+	s.agPage(w, r, http.StatusOK, "archive", title, "", d)
 }
 
 func agFor(shares []ausgaben.Share, names map[string]string) string {
@@ -425,6 +534,7 @@ type agEntryForm struct {
 	Split      agSplit
 	To         string // payment receiver
 	Currencies []string
+	Versions   []agVersion // newest first (edit only)
 }
 
 func (s *Server) agLoad(w http.ResponseWriter, r *http.Request, a account.Account) (ausgaben.Group, []agPerson, bool) {
@@ -527,16 +637,41 @@ func (s *Server) agEdit(w http.ResponseWriter, r *http.Request, a account.Accoun
 	if !ok {
 		return
 	}
+	_, names, err := s.agPeople(r, a, g)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	vs, err := s.Ausgaben.EntryHistory(r.Context(), a, g.ID, r.PathValue("e"))
+	if err != nil {
+		s.agErr(w, r, err)
+		return
+	}
+	if last := vs[len(vs)-1]; last.Action == ausgaben.Delete {
+		s.agPage(w, r, http.StatusOK, "entry_deleted", "Gelöschter Eintrag", "", agDeletedData{
+			Group: g, Row: agRowOf(last.Entry, a, names), Who: s.agWho([]string{last.By}, last.At, names), Versions: s.agVersions(g, vs, names),
+		})
+		return
+	}
 	e, err := s.Ausgaben.Repo.Entry(r.Context(), a.ID, g.ID, r.PathValue("e"))
 	if err != nil {
 		s.agErr(w, r, err)
 		return
 	}
-	f := agEntryForm{Group: g, People: people, E: e, Amount: moneyInput(e.Amount), To: e.Receiver(), Split: splitOf(g, e.Amount, e.PaidBy, e.Shares)}
+	f := agEntryForm{Group: g, People: people, E: e, Amount: moneyInput(e.Amount), To: e.Receiver(), Split: splitOf(g, e.Amount, e.PaidBy, e.Shares),
+		Versions: s.agVersions(g, vs, names)}
 	if e.PaidBy == "" {
 		f.Split.Mode, f.E.PaidBy = "gleich", ""
 	}
 	s.agEntryPage(w, r, a, http.StatusOK, f, "")
+}
+
+// agDeletedData is the read-only page of a deleted entry.
+type agDeletedData struct {
+	Group    ausgaben.Group
+	Row      agRow // the entry as it was deleted
+	Who      string
+	Versions []agVersion
 }
 
 // agParseSplit reads the "für wen" fields; amount is the parsed total.

@@ -3,12 +3,13 @@
 <div class="page-title"><h1>{{$g.Name}}</h1>
 <div class="actions"><a class="button secondary" href="/ausgaben/{{$g.ID}}/neu?art=zahlung">Zahlung</a><a class="button" href="/ausgaben/{{$g.ID}}/neu">Ausgabe erfassen</a></div>
 </div>
-<p class="muted small"><a href="/ausgaben">Alle Gruppen</a> · {{range $i, $p := $d.People}}{{if $i}}, {{end}}{{$p.Name}}{{end}} · <a href="/ausgaben/{{$g.ID}}/bearbeiten">Bearbeiten</a>{{if not $d.Empty}} · <a href="/ausgaben/{{$g.ID}}/statistik">Statistik</a>{{end}}</p>
+<p class="muted small"><a href="/ausgaben">Alle Gruppen</a> · {{range $i, $p := $d.People}}{{if $i}}, {{end}}{{$p.Name}}{{end}} · <a href="/ausgaben/{{$g.ID}}/bearbeiten">Bearbeiten</a>{{if not $d.Empty}} · <a href="/ausgaben/{{$g.ID}}/statistik">Statistik</a>{{end}}{{if $d.Deleted}} · <a href="/ausgaben/{{$g.ID}}/archiv?zeigen=geloescht">Gelöschte</a>{{end}}</p>
 {{if gt (len $d.Currencies) 1}}<form class="filters" method="get" action="/ausgaben/{{$g.ID}}">
 <label>Währung<select name="waehrung"><option value=""{{if eq "" $d.Currency}} selected{{end}}>Alle</option>{{range $d.Currencies}}<option value="{{.}}"{{if eq . $d.Currency}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <button class="button secondary" type="submit">Anzeigen</button>
 </form>{{end}}
-<section class="section" aria-labelledby="saldo">
+{{with $d.Hint}}<p class="ag-news"><span><b>Seit deinem letzten Besuch</b> ({{.Since}}): {{.Summary}}, von {{.By}}{{if .Effects}} · dein Saldo {{range $i, $e := .Effects}}{{if $i}}, {{end}}<b class="{{gaincls .Amount}}">{{money .Amount .Currency}}</b>{{end}}{{end}}.{{if .Elsewhere}} Ausserdem {{range $i, $l := .Elsewhere}}{{if $i}} und {{end}}<a href="{{$l.Href}}">{{$l.Text}}</a>{{end}}.{{end}}</span></p>
+{{end}}<section class="section" aria-labelledby="saldo">
 <h2 id="saldo">Saldo</h2>
 {{if $d.Balances}}<div class="stats">
 {{range $d.Balances}}{{$cur := .Currency}}{{range .Nets}}<div class="stat"><span class="label">{{.Name}}{{if .Me}} (du){{end}} · {{$cur}}</span><span class="value {{gaincls .Amount}}">{{money .Amount $cur}}</span></div>
@@ -22,7 +23,7 @@
 <section class="section" aria-labelledby="wiederkehrend">
 <div class="page-title"><h2 id="wiederkehrend">Wiederkehrend</h2><a class="button secondary" href="/ausgaben/{{$g.ID}}/wiederkehrend/neu">Monatlich erfassen</a></div>
 {{if $d.Recurrings}}<div class="card"><ul class="list">
-{{range $d.Recurrings}}<li><a href="/ausgaben/{{$g.ID}}/wiederkehrend/{{.ID}}">{{.Description}}</a><span class="muted small">{{money .Amount .Currency}} · bezahlt {{.Payer}} · für {{.For}} · am {{.Day}}. · nächste Buchung {{dateDE .Next}}</span></li>
+{{range $d.Recurrings}}{{if .Mark}}<li class="ag-mark ag-k-{{.Mark}}"><span>{{if eq .Mark "geloescht"}}<s>{{.Description}}</s>{{else}}<a href="/ausgaben/{{$g.ID}}/wiederkehrend/{{.ID}}">{{.Description}}</a>{{end}} <span class="ag-pill ag-k-{{.Mark}}">{{.MarkLabel}}</span></span><span class="ag-diff">{{template "agdiff" .Diff}}<span class="ag-by">{{.Who}}</span></span>{{else}}<li><a href="/ausgaben/{{$g.ID}}/wiederkehrend/{{.ID}}">{{.Description}}</a>{{end}}<span class="muted small">{{money .Amount .Currency}} · bezahlt {{.Payer}} · für {{.For}} · am {{.Day}}.{{if ne .Mark "geloescht"}} · nächste Buchung {{dateDE .Next}}{{end}}</span></li>
 {{end}}</ul></div>{{else}}<p class="muted small">Keine. Monatliche Ausgaben wie Miete oder Strom werden hier einmal erfasst und dann jeden Monat gebucht.</p>{{end}}
 </section>
 <section class="section" aria-labelledby="eintraege">

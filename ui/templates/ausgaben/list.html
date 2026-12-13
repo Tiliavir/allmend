@@ -2,7 +2,7 @@
 {{$d := .Data}}
 <div class="page-title"><h1>Ausgaben</h1></div>
 {{if $d.Groups}}<div class="card"><ul class="list">
-{{range $d.Groups}}<li><a href="/ausgaben/{{.ID}}">{{.Name}}</a><span class="muted small">{{.People}}</span></li>
+{{range $d.Groups}}<li><span class="ag-group-row"><a href="/ausgaben/{{.ID}}">{{.Name}}</a>{{if .News}}<span class="ag-count">{{.News}}</span>{{end}}</span><span class="muted small">{{.People}}{{if .News}} · {{if eq .News 1}}1 Änderung{{else}}{{.News}} Änderungen{{end}} seit deinem letzten Besuch{{end}}</span></li>
 {{end}}</ul></div>{{else}}<p class="muted">Noch keine Gruppe. Eine Gruppe sind Leute, die Ausgaben miteinander teilen – zum Beispiel „Haushalt“ oder „Ferien“.</p>{{end}}
 <details class="card"{{if or (not $d.Groups) .Error}} open{{end}}><summary>Neue Gruppe</summary>
 <form class="stack" method="post" action="/ausgaben">

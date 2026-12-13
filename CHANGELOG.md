@@ -4,6 +4,22 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 versions: [Semantic Versioning](https://semver.org/). Releasing is described in
 [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## [Unreleased]
+
+### Added
+
+- Ausgaben: what the others changed since your last visit is marked in the
+  lists – *neu*, *geändert* (old → new) or *gelöscht* (struck through) –
+  for entries and recurring expenses, with who and when. A hint on top of
+  the group counts the changes, shows their effect on your balance and
+  links to changes in other currencies and in the archive. The group list
+  shows the number per group. Openings within 30 minutes are one visit;
+  your own changes are never marked (ADR ausgaben-changes).
+- Ausgaben: every version of an entry is kept; its page lists them. Deleted
+  entries stay readable in the archive (view "Gelöschte").
+- Migration step 16 records the current state of every entry and recurring
+  expense as the starting point; earlier edits have no old values.
+
 ## [0.16.0] - 2026-12-13
 
 ### Added
