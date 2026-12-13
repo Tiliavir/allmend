@@ -19,8 +19,11 @@ backup.
 
 ## Access
 
-Module access per account; data scope per module fixed in code; repositories
-filter by owner in SQL. See the ADR on access and data scope.
+Module access per account; data scope (**Datenbereich**) per module fixed in
+code (`account.Modules`); repositories filter by owner in SQL. Reading
+someone else's data goes through the module's service, which checks
+`account.Readable`. See the ADRs on access and data scope and on services
+only.
 
 ## Offline
 

@@ -165,11 +165,40 @@ type Repository interface {
 	Delete(ctx context.Context, ownerID string, year int) error
 }
 
-// Service implements commute use cases. Module access is checked by the caller.
-// Everyone with access may read every owner's years; only the owner writes.
+// Service implements commute use cases. Module access is checked by the
+// caller. Data scope "privat, lesbar": others with access read an owner's
+// years (account.Readable); only the owner writes.
 type Service struct {
-	Repo Repository
-	Now  func() time.Time
+	Repo     Repository
+	Accounts interface {
+		Get(ctx context.Context, id string) (account.Account, error)
+	}
+	Now func() time.Time
+}
+
+// readable returns ErrNotFound unless viewer may read owner's years.
+func (s *Service) readable(ctx context.Context, viewer account.Account, ownerID string) error {
+	o, err := s.Accounts.Get(ctx, ownerID)
+	if errors.Is(err, account.ErrNotFound) || (err == nil && !account.Readable(account.Arbeitswege, viewer, o)) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// Years lists the years of owner that viewer may read, newest first.
+func (s *Service) Years(ctx context.Context, viewer account.Account, ownerID string) ([]int, error) {
+	if err := s.readable(ctx, viewer, ownerID); err != nil {
+		return nil, err
+	}
+	return s.Repo.Years(ctx, ownerID)
+}
+
+// Year loads one year of owner that viewer may read.
+func (s *Service) Year(ctx context.Context, viewer account.Account, ownerID string, year int) (Year, error) {
+	if err := s.readable(ctx, viewer, ownerID); err != nil {
+		return Year{}, err
+	}
+	return s.Repo.Get(ctx, ownerID, year)
 }
 
 func (s *Service) now() time.Time {

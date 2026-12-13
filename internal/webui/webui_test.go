@@ -104,7 +104,7 @@ func newEnv(t *testing.T) *env {
 	static, _ := fs.Sub(ui.Static, "static")
 	e.idp = newFakeGoogle(t)
 	s := &webui.Server{
-		Accounts: e.accounts, Links: &links.Service{Repo: st.Links()}, Pages: &pages.Service{Repo: st.Pages()}, Commute: &commute.Service{Repo: st.Commute()}, Velo: &velo.Service{Repo: st.Velo(), Loc: time.UTC}, Schiffe: &schiffe.Service{Repo: st.Schiffe(), Accounts: st.Accounts()}, Ausgaben: &ausgaben.Service{Repo: st.Ausgaben(), Accounts: st.Accounts(), Loc: time.UTC}, Offline: &offline.Service{Repo: st.Offline()}, Places: &places.Service{Repo: st.Places(), Loc: time.UTC}, BaseCurrency: "EUR",
+		Accounts: e.accounts, Links: &links.Service{Repo: st.Links()}, Pages: &pages.Service{Repo: st.Pages()}, Commute: &commute.Service{Repo: st.Commute(), Accounts: st.Accounts()}, Velo: &velo.Service{Repo: st.Velo(), Loc: time.UTC}, Schiffe: &schiffe.Service{Repo: st.Schiffe(), Accounts: st.Accounts()}, Ausgaben: &ausgaben.Service{Repo: st.Ausgaben(), Accounts: st.Accounts(), Loc: time.UTC}, Offline: &offline.Service{Repo: st.Offline()}, Places: &places.Service{Repo: st.Places(), Accounts: st.Accounts(), Loc: time.UTC}, BaseCurrency: "EUR",
 		Finanzen:  &finanzen.Service{Repo: st.Finanzen(), Market: st.Finanzen(), Base: "EUR"},
 		Sessions:  &session.Manager{Repo: st.Sessions()},
 		Templates: tpl, Static: static, Location: time.UTC,

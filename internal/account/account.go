@@ -25,24 +25,62 @@ const (
 	Ausgaben    Module = "ausgaben"
 )
 
+// Scope is the data scope ("Datenbereich") of a module: who sees and edits
+// which data within it. Fixed per module in code, never configured (ADR
+// access-and-data-scope).
+type Scope string
+
+// Data scopes.
+const (
+	ScopePrivate         Scope = "privat"         // only the owner sees and edits
+	ScopePrivateReadable Scope = "privat, lesbar" // the owner edits; others with access read
+	ScopeShared          Scope = "gemeinsam"      // everyone with access reads and edits
+	ScopeMembers         Scope = "Mitglieder"     // the members of a group see all of it
+	ScopeVersus          Scope = "gegeneinander"  // the players of a game see their own view
+)
+
 // ModuleInfo describes a module for navigation and admin forms.
 type ModuleInfo struct {
 	ID    Module
 	Name  string
 	Path  string
 	Icon  string
+	Scope Scope
 	Ready bool // implemented in this version; unready modules are hidden
 }
 
 // Modules lists all modules in navigation order.
 var Modules = []ModuleInfo{
-	{Velo, "Velo", "/velo", "bike", true},
-	{Finanzen, "Finanzen", "/finanzen", "chart", true},
-	{Arbeitswege, "Arbeitswege", "/arbeitswege", "route", true},
-	{Orte, "Orte", "/orte", "pin", true},
-	{Ausgaben, "Ausgaben", "/ausgaben", "coins", true},
-	{Seiten, "Seiten", "/seiten", "page", true},
-	{Schiffe, "Schiffe versenken", "/schiffe", "ship", true},
+	{Velo, "Velo", "/velo", "bike", ScopePrivate, true},
+	{Finanzen, "Finanzen", "/finanzen", "chart", ScopePrivate, true},
+	{Arbeitswege, "Arbeitswege", "/arbeitswege", "route", ScopePrivateReadable, true},
+	{Orte, "Orte", "/orte", "pin", ScopePrivateReadable, true}, // Reisen; Verlauf and Karte are the owner's only
+	{Ausgaben, "Ausgaben", "/ausgaben", "coins", ScopeMembers, true},
+	{Seiten, "Seiten", "/seiten", "page", ScopeShared, true},
+	{Schiffe, "Schiffe versenken", "/schiffe", "ship", ScopeVersus, true},
+}
+
+// ScopeOf is the data scope of module m; "" for an unknown module.
+func ScopeOf(m Module) Scope {
+	for _, i := range Modules {
+		if i.ID == m {
+			return i.Scope
+		}
+	}
+	return ""
+}
+
+// Readable reports whether viewer may read owner's data in module m: their
+// own always (with access), someone else's only in a "privat, lesbar"
+// module, if that owner has access and is not disabled.
+func Readable(m Module, viewer, owner Account) bool {
+	if !viewer.Can(m) {
+		return false
+	}
+	if viewer.ID == owner.ID {
+		return true
+	}
+	return ScopeOf(m) == ScopePrivateReadable && owner.Can(m) && owner.Status != Disabled
 }
 
 // KnownModule reports whether m is one of Modules.

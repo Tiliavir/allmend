@@ -70,19 +70,33 @@ type awData struct {
 	Statute [2]float64
 }
 
+// awErr shows 404 for an unknown or unreadable year, else fails.
+func (s *Server) awErr(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, commute.ErrNotFound) {
+		s.status(w, r, http.StatusNotFound)
+		return
+	}
+	s.fail(w, r, err)
+}
+
+// awPeople lists whose Arbeitswege a may read; name is current's, "" if a may not.
 func (s *Server) awPeople(r *http.Request, a account.Account, current string) ([]awPerson, string, error) {
-	all, err := s.Accounts.Repo.List(r.Context())
+	return s.readers(r, a, account.Arbeitswege, current)
+}
+
+// readers lists the accounts whose data in module m a may read (data
+// scope); name is current's, "" if a may not read current's data.
+func (s *Server) readers(r *http.Request, a account.Account, m account.Module, current string) ([]awPerson, string, error) {
+	all, err := s.Accounts.Readable(r.Context(), a, m)
 	if err != nil {
 		return nil, "", err
 	}
-	var out []awPerson
+	out := make([]awPerson, 0, len(all))
 	name := ""
 	for _, c := range all {
-		if c.ID == a.ID || (c.Can(account.Arbeitswege) && c.Status != account.Disabled) {
-			out = append(out, awPerson{c.ID, c.DisplayName(), c.ID == current})
-			if c.ID == current {
-				name = c.DisplayName()
-			}
+		out = append(out, awPerson{c.ID, c.DisplayName(), c.ID == current})
+		if c.ID == current {
+			name = c.DisplayName()
 		}
 	}
 	return out, name, nil
@@ -102,9 +116,9 @@ func (s *Server) awOverview(w http.ResponseWriter, r *http.Request, a account.Ac
 		s.status(w, r, http.StatusNotFound)
 		return
 	}
-	years, err := s.Commute.Repo.Years(r.Context(), owner)
+	years, err := s.Commute.Years(r.Context(), a, owner)
 	if err != nil {
-		s.fail(w, r, err)
+		s.awErr(w, r, err)
 		return
 	}
 	d := awData{People: people, Person: name, PersonID: owner, Own: owner == a.ID, Years: years, Months: monthShort[:]}
@@ -118,7 +132,7 @@ func (s *Server) awOverview(w http.ResponseWriter, r *http.Request, a account.Ac
 			}
 			d.Selected = n
 		}
-		y, err := s.Commute.Repo.Get(r.Context(), owner, d.Selected)
+		y, err := s.Commute.Year(r.Context(), a, owner, d.Selected)
 		if err != nil {
 			s.fail(w, r, err)
 			return

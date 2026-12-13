@@ -547,7 +547,7 @@ func TestCommuteConflict(t *testing.T) {
 	now := time.Now().UTC()
 	a := account.Account{ID: "a", Email: "a@example.org", IsAdmin: true, Status: account.Active, Theme: account.ThemeAuto, CreatedAt: now, UpdatedAt: now}
 	_ = s.Accounts().Insert(ctx, a)
-	svc := commute.Service{Repo: s.Commute()}
+	svc := commute.Service{Repo: s.Commute(), Accounts: s.Accounts()}
 	y, err := svc.Create(ctx, a, commute.Year{Year: 2026, CarDistKm: 5})
 	if err != nil {
 		t.Fatal(err)
