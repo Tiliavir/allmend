@@ -63,3 +63,18 @@ ideas, not its code (CalDAV state sync is a different problem). (stated)
   client rendering); the outbox page and a counter in the header show them.
 - The service worker must be versioned with the release so old caches are
   dropped on upgrade.
+
+## Addition (2026-12-13): waiting for an unreachable server
+
+Seen from outside the home network, the server often does not answer at
+all, so "network first" waited for the full timeout (8 s) on every page and
+again on every stylesheet and script. Within this decision:
+
+- Static files are served cache first; caches are per version, so they are
+  current by construction.
+- Once a request found the server unreachable, the worker remembers it until
+  the server answers. Meanwhile pages wait at most 1 s ("network first" with
+  a short timeout) and offline forms go to the outbox without trying the
+  network; the transfer sends them right away if the server is back.
+
+Details: chapter 8, Offline → Speed.

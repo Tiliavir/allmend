@@ -48,6 +48,35 @@ test("a tour entered offline is transferred once the server is back", async ({ p
   await expect(page.getByText("Offline-Runde")).toBeVisible();
 });
 
+test("a server that does not answer slows down only the first page", async ({ page }) => {
+  await page.goto(`${app.url}/velo`);
+  await page.goto(`${app.url}/velo/touren/neu`);
+  await app.hang();
+
+  // The first page waits until the server counts as unreachable …
+  await page.goto(`${app.url}/velo`);
+  await expect(page.getByRole("status")).toContainText("Offline – Stand vom");
+
+  // … after that, pages and offline forms answer from the device at once.
+  const started = Date.now();
+  await page.goto(`${app.url}/velo/touren/neu`);
+  await expect(page.getByRole("status")).toContainText("Offline – Stand vom");
+  await page.getByLabel("Datum").fill("2026-12-13");
+  await page.getByLabel("Distanz (km)").fill("8");
+  await page.getByLabel("Titel").fill("Funkloch-Runde");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.getByRole("heading", { name: "Offline gespeichert" })).toBeVisible();
+  expect(Date.now() - started).toBeLessThan(4000);
+
+  // Back online: the first page is current again and the tour is transferred.
+  await app.start();
+  await page.goto(`${app.url}/velo/touren?jahr=2026`);
+  await expect(page.getByRole("status")).toBeHidden();
+  await expect(outboxLink(page)).toBeHidden();
+  await page.reload();
+  await expect(page.getByText("Funkloch-Runde")).toBeVisible();
+});
+
 test("a form that needs a connection is not kept offline", async ({ page }) => {
   await page.goto(`${app.url}/velo/velos/neu`);
   await app.stop();

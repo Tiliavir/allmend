@@ -53,6 +53,24 @@ flowchart TD
 "Unreachable" is a network error, a timeout (8 s) or 502/503/504 (the reverse
 proxy answers those when Allmend is down).
 
+### Speed
+
+A server that does not answer at all (the NAS seen from outside the home
+network) costs a timeout, not a quick error. So the worker waits for it as
+little as possible:
+
+- **Static files** (`/static/…`) come from the cache first. The cache
+  belongs to one version, and within a version they never change.
+- **Reachability is remembered** in IndexedDB (also across restarts of the
+  worker) until the server answers again. While it counts as unreachable, a
+  page waits at most 1 s for the server before the copy is shown, and an
+  offline form goes straight to the outbox; the transfer then tries the
+  server at once.
+- A request that timed out keeps running; a late answer still refreshes the
+  copy and marks the server reachable, so the next page is current.
+- The transfer has no time limit: a second send of the same key must never
+  overlap a slow first one (the key is stored only after the handler).
+
 ### Transfer
 
 On every page load and on the browser's `online` event the worker sends the

@@ -1,5 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -7,6 +8,12 @@ import type { Page } from "@playwright/test";
 export const adminEmail = "admin@example.org";
 export const adminPassword = "e2e-password-0123";
 const bin = ".cache/e2e/allmend";
+
+// Never leave a server behind.
+const running = new Set<ChildProcess>();
+process.once("exit", () => {
+  for (const p of running) p.kill("SIGKILL");
+});
 
 /** Allmend runs the real binary on its own port and data directory. */
 export class Allmend {
@@ -20,6 +27,8 @@ export class Allmend {
   }
 
   async start(): Promise<void> {
+    await this.blackHole?.();
+    this.blackHole = undefined;
     if (this.proc && this.proc.exitCode === null) return;
     this.proc = spawn(bin, [], {
       stdio: ["ignore", "ignore", "inherit"],
@@ -33,7 +42,8 @@ export class Allmend {
       },
     });
     const p = this.proc;
-    process.once("exit", () => p.kill("SIGKILL")); // never leave a server behind
+    running.add(p);
+    p.once("exit", () => running.delete(p));
     for (let i = 0; i < 100 && p.exitCode === null; i++) {
       try {
         if ((await fetch(`${this.url}/health`)).ok) return;
@@ -48,14 +58,36 @@ export class Allmend {
   /** stop makes the server unreachable (connection refused), like a NAS that is off. */
   async stop(): Promise<void> {
     const p = this.proc;
-    process.once("exit", () => p.kill("SIGKILL")); // never leave a server behind
     if (!p || p.exitCode !== null) return;
     const done = new Promise((r) => p.once("exit", r));
     p.kill("SIGTERM");
     await done;
   }
 
+  /**
+   * hang makes the server unreachable the slow way: connections are accepted
+   * but never answered, like the NAS seen from outside the home network.
+   * start() ends it.
+   */
+  async hang(): Promise<void> {
+    await this.stop();
+    const sockets = new Set<Socket>();
+    const server = createServer((s) => {
+      sockets.add(s);
+      s.on("error", () => {});
+      s.on("close", () => sockets.delete(s));
+    });
+    await new Promise<void>((resolve) => server.listen(this.port, "127.0.0.1", resolve));
+    this.blackHole = async () => {
+      for (const s of sockets) s.destroy();
+      await new Promise((r) => server.close(r));
+    };
+  }
+
+  private blackHole: (() => Promise<void>) | undefined;
+
   async dispose(): Promise<void> {
+    await this.blackHole?.();
     await this.stop();
     rmSync(this.dir, { recursive: true, force: true });
   }

@@ -4,6 +4,18 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 versions: [Semantic Versioning](https://semver.org/). Releasing is described in
 [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## [0.15.1] - 2026-12-13
+
+### Fixed
+
+- Offline: Allmend no longer waits 8 seconds for every page and every
+  stylesheet when the server does not answer (e.g. away from the home
+  network). Static files now come from the device first; once the server
+  was unreachable, a page waits at most one second before the copy on the
+  device is shown, and Ausgaben, Arbeitswege and Velo tours go to the
+  outbox at once. Opening a page and saving a tour offline took 24 s in the
+  browser test, now about 1 s.
+
 ## [0.15.0] - 2026-11-21
 
 ### Added

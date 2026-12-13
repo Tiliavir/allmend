@@ -5,12 +5,18 @@
 // pages come from the cache, the forms in CONFIG.writes go to an outbox in
 // IndexedDB and are sent again later, in order, with Allmend-Vorgang and
 // Allmend-Konto. The server validates them like any other request.
+//
+// Speed: static files never change within a version, so they come from the
+// cache first. Once the server was unreachable (remembered across restarts
+// of the worker until it answers again), pages wait only GRACE_MS for it and
+// offline forms go to the outbox at once.
 "use strict";
 
 const CONFIG = {};
 
 const PAGES = `allmend-${CONFIG.version}`;
-const TIMEOUT_MS = 8000;
+const TIMEOUT_MS = 8000; // until a server that was reachable counts as unreachable
+const GRACE_MS = 1000; // how long a page waits for a server that was unreachable
 const KONTO = "Allmend-Konto";
 const writes = CONFIG.writes.map((r) => new RegExp(r));
 const entryPath = /^\/offline\/eintrag\/(\d+)$/;
@@ -54,7 +60,28 @@ const outbox = {
 const meta = {
   get: (k) => tx("meta", "readonly", (s) => s.get(k)),
   set: (k, v) => tx("meta", "readwrite", (s) => s.put(v, k)),
+  del: (k) => tx("meta", "readwrite", (s) => s.delete(k)),
 };
+
+// ── reachability: remembered in meta, so a restarted worker knows it ────
+
+let down; // undefined until read from meta
+let lastAnswer = 0; // start time of the newest request the server answered
+
+async function serverDown() {
+  down ??= (await meta.get("unreachable")) === true;
+  return down;
+}
+
+// reached records the outcome of a request that started at `started`. A
+// failure of a request older than the last answer says nothing new.
+async function reached(ok, started) {
+  if (ok) lastAnswer = Math.max(lastAnswer, started);
+  else if (started < lastAnswer) return;
+  if ((await serverDown()) === !ok) return;
+  down = !ok;
+  await (ok ? meta.del("unreachable") : meta.set("unreachable", true));
+}
 
 // ── lifecycle ───────────────────────────────────────────────────────────
 
@@ -105,18 +132,18 @@ self.addEventListener("fetch", (event) => {
   const path = url.pathname;
   if (req.method === "GET") {
     if (path.startsWith("/static/")) {
-      event.respondWith(asset(req));
+      event.respondWith(asset(event, req));
     } else if (req.mode === "navigate" && entryPath.test(path)) {
       event.respondWith(entryAnswer(Number(entryPath.exec(path)[1])));
     } else if (req.mode === "navigate" && path.startsWith("/schiffe")) {
-      event.respondWith(online(req).catch(offlineOnly(() => statusPage("schiffe", 503))));
+      event.respondWith(online(req, TIMEOUT_MS).catch(offlineOnly(() => statusPage("schiffe", 503))));
     } else if (req.mode === "navigate" && !never(path)) {
       event.respondWith(page(event, req));
     }
     return;
   }
   if (req.method === "POST" && req.mode === "navigate") {
-    event.respondWith(post(req));
+    event.respondWith(post(event, req));
   }
 });
 
@@ -124,22 +151,51 @@ function never(path) {
   return CONFIG.never.some((p) => path === p || path.startsWith(`${p}/`));
 }
 
-// online fetches req; an unreachable server becomes Unreachable.
-async function online(req) {
+// server fetches req (a Request or fetch's arguments); an unreachable server
+// becomes Unreachable. It records reachability and never times out.
+function server(...args) {
+  const started = Date.now();
+  const res = fetch(...args).then(
+    (r) => {
+      if (r.status === 502 || r.status === 503 || r.status === 504) throw new Unreachable(`status ${r.status}`);
+      return r;
+    },
+    (e) => {
+      throw e instanceof TypeError ? new Unreachable(e.message) : e; // network error
+    },
+  );
+  res.then(
+    () => reached(true, started),
+    (e) => e instanceof Unreachable && reached(false, started),
+  );
+  return res;
+}
+
+// within waits up to ms for res; then the server counts as unreachable. The
+// request itself goes on, so a late answer still counts.
+async function within(res, ms) {
   let timer;
+  const started = Date.now();
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Unreachable("timeout")), TIMEOUT_MS);
+    timer = setTimeout(() => {
+      reached(false, started);
+      reject(new Unreachable("timeout"));
+    }, ms);
   });
   try {
-    const res = await Promise.race([fetch(req), timeout]);
-    if (res.status === 502 || res.status === 503 || res.status === 504) throw new Unreachable(`status ${res.status}`);
-    return res;
-  } catch (e) {
-    if (e instanceof TypeError) throw new Unreachable(e.message); // network error
-    throw e;
+    return await Promise.race([res, timeout]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function wait() {
+  return (await serverDown()) ? GRACE_MS : TIMEOUT_MS;
+}
+
+// online fetches req and waits up to ms for the answer.
+async function online(req, ms) {
+  return within(server(req), ms);
 }
 
 // offlineOnly turns Unreachable into fallback(); every other error stays.
@@ -150,28 +206,29 @@ function offlineOnly(fallback) {
   };
 }
 
-async function asset(req) {
-  try {
-    const res = await online(req);
-    if (res.status === 200 && res.type === "basic") {
-      const copy = res.clone();
-      (await caches.open(PAGES)).put(req, copy);
-    }
-    return res;
-  } catch (e) {
-    const cached = await caches.match(req, { cacheName: PAGES });
-    if (cached && e instanceof Unreachable) return cached;
-    throw e;
+// asset answers from the cache first: the cache belongs to this version,
+// and static files do not change within a version (CONFIG.version).
+async function asset(event, req) {
+  const cached = await caches.match(req, { cacheName: PAGES });
+  if (cached) return cached;
+  const res = await online(req, await wait());
+  if (res.status === 200 && res.type === "basic") {
+    const copy = res.clone();
+    event.waitUntil(caches.open(PAGES).then((c) => c.put(req, copy)));
   }
+  return res;
 }
 
 async function page(event, req) {
+  const res = server(req);
   try {
-    const res = await online(req);
-    event.waitUntil(remember(req.url, res.clone()));
-    return res;
+    const fresh = await within(res, await wait());
+    event.waitUntil(remember(req.url, fresh.clone()));
+    return fresh;
   } catch (e) {
     if (!(e instanceof Unreachable)) throw e;
+    // A late answer still refreshes the copy for the next visit.
+    event.waitUntil(res.then((late) => remember(req.url, late), () => {}));
     const cached = await caches.match(req.url, { cacheName: PAGES });
     return cached ? withBanner(cached) : statusPage("nicht-verfuegbar", 503);
   }
@@ -216,16 +273,12 @@ async function statusPage(art, status) {
 
 // ── outbox ──────────────────────────────────────────────────────────────
 
-async function post(req) {
+async function post(event, req) {
   const path = new URL(req.url).pathname;
   const writable = writes.some((r) => r.test(path));
   const body = writable ? await req.clone().text() : "";
   const replaces = entryFromReferrer(req.referrer);
-  let res;
-  try {
-    res = await online(req);
-  } catch (e) {
-    if (!(e instanceof Unreachable)) throw e;
+  const keep = async () => {
     if (path.startsWith("/schiffe")) return statusPage("schiffe", 503);
     const konto = await meta.get("konto");
     const type = req.headers.get("Content-Type") ?? "";
@@ -234,6 +287,21 @@ async function post(req) {
     if (replaces) await outbox.del(replaces); // a corrected rejected entry replaces it
     await notify();
     return statusPage("gespeichert", 200);
+  };
+  // The server was unreachable: an offline form goes to the outbox without
+  // waiting; the transfer tries the server right away (and sends it once,
+  // with its key, if the server is back).
+  if (writable && (await serverDown())) {
+    const answer = await keep();
+    event.waitUntil(replay());
+    return answer;
+  }
+  let res;
+  try {
+    res = await online(req, TIMEOUT_MS);
+  } catch (e) {
+    if (!(e instanceof Unreachable)) throw e;
+    return keep();
   }
   // A corrected rejected entry was sent and accepted (POST/redirect/GET).
   if (replaces && res.type === "opaqueredirect") {
@@ -275,7 +343,8 @@ async function send() {
     if (e.state !== "wartet" || e.konto !== konto) continue;
     let res;
     try {
-      res = await fetch(e.url, {
+      // No time limit: a second send of the same key must never overlap a slow first one.
+      res = await server(e.url, {
         method: "POST",
         body: e.body,
         headers: { "Content-Type": e.type, "Allmend-Vorgang": e.key, [KONTO]: e.konto },
@@ -283,17 +352,14 @@ async function send() {
         credentials: "same-origin",
         cache: "no-store",
       });
-    } catch {
+    } catch (err) {
+      if (!(err instanceof Unreachable)) throw err;
       result = "offline";
       break;
     }
     if (res.type === "opaqueredirect") {
       await outbox.del(e.id);
       continue;
-    }
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
-      result = "offline";
-      break;
     }
     if (res.status === 401) {
       result = "anmelden";
