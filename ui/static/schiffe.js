@@ -59,8 +59,7 @@ if (sea && setupForm) {
     const p = parse(o.input.value);
     return p && { ...p, h: o.dir ? o.dir.value === "h" : true };
   };
-  const cellsOf = (p, size) =>
-    Array.from({ length: size }, (_, i) => (p.h ? [p.x + i, p.y] : [p.x, p.y + i]));
+  const cellsOf = (p, size) => Array.from({ length: size }, (_, i) => (p.h ? [p.x + i, p.y] : [p.x, p.y + i]));
   const clamp = (p, size) => ({
     ...p,
     x: Math.max(0, Math.min(p.x, n - (p.h ? size : 1))),

@@ -38,7 +38,9 @@ if (el && src && L) {
     bounds.push([p.lat, p.lon]);
   }
   for (const p of data.stays || []) {
-    L.circleMarker([p.lat, p.lon], { radius: 8, color: accent, weight: 3, fillColor: "#fff", fillOpacity: 1 }).bindPopup(label(p.name)).addTo(map);
+    L.circleMarker([p.lat, p.lon], { radius: 8, color: accent, weight: 3, fillColor: "#fff", fillOpacity: 1 })
+      .bindPopup(label(p.name))
+      .addTo(map);
     bounds.push([p.lat, p.lon]);
   }
   if (bounds.length > 0) {

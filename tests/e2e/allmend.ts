@@ -19,7 +19,9 @@ process.once("exit", () => {
 export class Allmend {
   readonly url: string;
   private readonly dir = mkdtempSync(join(tmpdir(), "allmend-e2e-"));
-  private readonly hash = execFileSync(bin, ["hashpw"], { input: `${adminPassword}\n` }).toString().trim();
+  private readonly hash = execFileSync(bin, ["hashpw"], { input: `${adminPassword}\n` })
+    .toString()
+    .trim();
   private proc: ChildProcess | undefined;
 
   constructor(private readonly port: number) {

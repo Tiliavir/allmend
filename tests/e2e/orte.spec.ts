@@ -37,7 +37,9 @@ test("import a trip and the history, see them on the maps", async ({ page }) => 
 
   await page.goto(`${app.url}/orte`);
   await page.getByText("Reise importieren (KML/KMZ)").click();
-  await page.getByLabel("Datei").setInputFiles({ name: "rhein.kml", mimeType: "application/vnd.google-earth.kml+xml", buffer: Buffer.from(kml) });
+  await page
+    .getByLabel("Datei")
+    .setInputFiles({ name: "rhein.kml", mimeType: "application/vnd.google-earth.kml+xml", buffer: Buffer.from(kml) });
   await page.getByRole("button", { name: "Importieren" }).click();
   await expect(page.getByRole("status")).toContainText("Reise „Rhein“ mit 1 Orten importiert.");
   await expect(page.locator("#karte path.leaflet-interactive")).toHaveCount(2); // track + place

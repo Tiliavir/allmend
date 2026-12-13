@@ -58,6 +58,7 @@ make run        # local server on :8080 (needs ALLMEND_ADMIN_PASSWORD_HASH)
 make demo       # static demo site in .cache/demo
 go run ./cmd/allmend migrate --dry-run
 npm ci && npx playwright test   # browser tests (installed Chrome)
+npx biome check --write         # format + lint JS/TS (part of make lint)
 ```
 
 ## Adding a module

@@ -71,7 +71,9 @@ for (const canvas of document.querySelectorAll("canvas[data-chart]")) {
       },
       plugins: {
         legend: { display: !single, labels: { color: muted, boxWidth: 12, boxHeight: 12 } },
-        tooltip: { callbacks: { title: (items) => day(d.labels[items[0].dataIndex]), label: (c) => ` ${c.dataset.label}: ${y(c.parsed.y)}` } },
+        tooltip: {
+          callbacks: { title: (items) => day(d.labels[items[0].dataIndex]), label: (c) => ` ${c.dataset.label}: ${y(c.parsed.y)}` },
+        },
       },
     },
   });

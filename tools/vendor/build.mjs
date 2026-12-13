@@ -73,7 +73,11 @@ function license(name) {
   if (!text) {
     // no license file: the License section of the readme
     const readme = readdirSync(dir).find((f) => /^readme/i.test(f));
-    text = readme && readFileSync(join(dir, readme), "utf8").match(/\nLicen[cs]e\n[=-]+\n([\s\S]*?)(\n\S[^\n]*\n[=-]+\n|$)/)?.[1].trim();
+    text =
+      readme &&
+      readFileSync(join(dir, readme), "utf8")
+        .match(/\nLicen[cs]e\n[=-]+\n([\s\S]*?)(\n\S[^\n]*\n[=-]+\n|$)/)?.[1]
+        .trim();
   }
   if (!text) throw new Error(`${name}: no license found`);
   return `${name}@${pkg.version} (${kind})\n\n${text}\n\n${"-".repeat(72)}\n\n`;

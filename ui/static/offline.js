@@ -95,7 +95,10 @@ function changed(modules) {
 }
 
 function pendingRows() {
-  ask({ type: "pending" }).then((r) => showPending(r.entries), () => {});
+  ask({ type: "pending" }).then(
+    (r) => showPending(r.entries),
+    () => {},
+  );
 }
 
 if (sw) {

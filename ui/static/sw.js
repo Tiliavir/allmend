@@ -242,7 +242,12 @@ async function page(event, req) {
   } catch (e) {
     if (!(e instanceof Unreachable)) throw e;
     // A late answer still refreshes the copy for the next visit.
-    event.waitUntil(res.then((late) => remember(req.url, late, since), () => {}));
+    event.waitUntil(
+      res.then(
+        (late) => remember(req.url, late, since),
+        () => {},
+      ),
+    );
     const cached = await caches.match(req.url, { cacheName: PAGES });
     return cached ? fromCopy(cached, "offline") : statusPage("nicht-verfuegbar", 503);
   }
@@ -381,7 +386,10 @@ async function statusPage(art, status) {
   const headers = { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": CONFIG.csp };
   if (cached) return new Response(await cached.text(), { status, headers });
   const text = art === "schiffe" ? "Schiffe versenken braucht eine Verbindung." : "Allmend ist gerade nicht erreichbar.";
-  return new Response(`<!doctype html><html lang="de"><meta charset="utf-8"><title>Offline · Allmend</title><p>${text}</p></html>`, { status, headers });
+  return new Response(`<!doctype html><html lang="de"><meta charset="utf-8"><title>Offline · Allmend</title><p>${text}</p></html>`, {
+    status,
+    headers,
+  });
 }
 
 // ── outbox ──────────────────────────────────────────────────────────────
@@ -396,7 +404,16 @@ async function post(event, req) {
     const konto = await meta.get("konto");
     const type = req.headers.get("Content-Type") ?? "";
     if (!writable || !konto || type !== "application/x-www-form-urlencoded") return statusPage("nicht-moeglich", 503);
-    await outbox.add({ key: crypto.randomUUID(), konto, url: req.url, type, body, label: label(path, body), created: Date.now(), state: "wartet" });
+    await outbox.add({
+      key: crypto.randomUUID(),
+      konto,
+      url: req.url,
+      type,
+      body,
+      label: label(path, body),
+      created: Date.now(),
+      state: "wartet",
+    });
     if (replaces) await outbox.del(replaces); // a corrected rejected entry replaces it
     await notify();
     return statusPage("gespeichert", 200);
@@ -502,7 +519,14 @@ async function summary(result) {
     result,
     waiting: all.filter((e) => e.state === "wartet").length,
     rejected: all.filter((e) => e.state === "abgelehnt").length,
-    entries: all.map((e) => ({ id: e.id, label: e.label, created: e.created, state: e.state, status: e.status ?? 0, foreign: e.konto !== konto })),
+    entries: all.map((e) => ({
+      id: e.id,
+      label: e.label,
+      created: e.created,
+      state: e.state,
+      status: e.status ?? 0,
+      foreign: e.konto !== konto,
+    })),
   };
 }
 
@@ -546,5 +570,10 @@ self.addEventListener("message", (event) => {
     }
     return summary();
   })();
-  event.waitUntil(work.then((s) => port?.postMessage(s), (e) => port?.postMessage({ type: "error", message: String(e) })));
+  event.waitUntil(
+    work.then(
+      (s) => port?.postMessage(s),
+      (e) => port?.postMessage({ type: "error", message: String(e) }),
+    ),
+  );
 });
