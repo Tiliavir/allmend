@@ -297,6 +297,17 @@ A currency of a **Gruppe** in which every **Saldo** is zero; the **Einträge**
 up to that point move to the archive. Always computed, never stored.
 _Avoid_: closed, paid off, erledigt
 
+**Änderung** (change):
+One recorded write of an **Eintrag**: erfasst, geändert, gelöscht or
+automatisch gebucht, with who and when. Kept for good; what changed is
+computed by comparing two versions.
+_Avoid_: Aktivität, Verlauf (that is Orte), Log, edit
+
+**Letzter Besuch** (last visit):
+Per **Mitglied** and **Gruppe**: the moment up to which **Änderungen** count
+as seen. Not an **Aufenthalt** in Orte.
+_Avoid_: zuletzt gelesen, last read
+
 **Wiederkehrend** (recurring):
 An **Ausgabe** booked automatically every month.
 _Avoid_: Dauerauftrag, subscription, repeating

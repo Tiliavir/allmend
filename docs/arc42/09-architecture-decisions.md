@@ -29,3 +29,4 @@
 | [Subpages never readable by more than their parent](adr/ADR-20261121-page-rights-inheritance.md) | Accepted |
 | [SIX prices from EODHD](adr/ADR-20261121-six-prices-eodhd.md) | Accepted |
 | [Offline first, decided per view](adr/ADR-20261213-offline-first.md) | Accepted |
+| [Ausgaben: changes since the last visit](adr/ADR-20261213-ausgaben-changes.md) | Proposed |
