@@ -18,8 +18,25 @@ if (el && canvas && globalThis.Chart) {
     data: {
       labels,
       datasets: [
-        { label: String(data.year), data: data.this, borderColor: accent, backgroundColor: accent, borderWidth: 3, pointRadius: 0, tension: 0.15 },
-        { label: String(data.year - 1), data: data.prev, borderColor: muted, backgroundColor: muted, borderWidth: 2, borderDash: [6, 6], pointRadius: 0, tension: 0.15 },
+        {
+          label: String(data.year),
+          data: data.this,
+          borderColor: accent,
+          backgroundColor: accent,
+          borderWidth: 3,
+          pointRadius: 0,
+          tension: 0.15,
+        },
+        {
+          label: String(data.year - 1),
+          data: data.prev,
+          borderColor: muted,
+          backgroundColor: muted,
+          borderWidth: 2,
+          borderDash: [6, 6],
+          pointRadius: 0,
+          tension: 0.15,
+        },
       ],
     },
     options: {

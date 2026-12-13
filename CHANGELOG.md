@@ -4,6 +4,45 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 versions: [Semantic Versioning](https://semver.org/). Releasing is described in
 [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## [0.16.0] - 2026-12-13
+
+### Added
+
+- Offline first, per view (ADR offline-first): overviews, lists and forms
+  for something new open at once from the copy on the device, online too,
+  and are checked against the server in the background. A newer page
+  replaces the copy by itself unless something was typed. A chip in the
+  header shows the time of the copy ("Offline · …" when the server is
+  unreachable, "Neu – aktualisieren" when a newer page waits); tapping it
+  reloads. Edit forms, Konto and Verwaltung still come from the server
+  first; Schiffe versenken needs a connection.
+- Every start of the app renews all copies on the device in the background.
+- Tours, expenses and Arbeitswege changes saved offline show in their lists,
+  marked "noch nicht übertragen", until they are transferred.
+
+### Changed
+
+- After saving, the module's copies are dropped, so the next page shows the
+  change from the server.
+- The offline banner is replaced by the chip in the header.
+
+### Fixed
+
+- Logout: an answer that arrives after logout no longer creates the offline
+  copies again.
+
+## [0.15.1] - 2026-12-13
+
+### Fixed
+
+- Offline: Allmend no longer waits 8 seconds for every page and every
+  stylesheet when the server does not answer (e.g. away from the home
+  network). Static files now come from the device first; once the server
+  was unreachable, a page waits at most one second before the copy on the
+  device is shown, and Ausgaben, Arbeitswege and Velo tours go to the
+  outbox at once. Opening a page and saving a tour offline took 24 s in the
+  browser test, now about 1 s.
+
 ## [0.15.0] - 2026-11-21
 
 ### Added

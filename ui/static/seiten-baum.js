@@ -124,12 +124,20 @@ if (tree && form) {
 
   // Once a drag runs, a touch must not scroll the page, and the click that
   // ends a drag must not open the link.
-  tree.addEventListener("touchmove", (e) => {
-    if (drag?.active) e.preventDefault();
-  }, { passive: false });
-  tree.addEventListener("click", (e) => {
-    if (drag?.active) e.preventDefault();
-  }, true);
+  tree.addEventListener(
+    "touchmove",
+    (e) => {
+      if (drag?.active) e.preventDefault();
+    },
+    { passive: false },
+  );
+  tree.addEventListener(
+    "click",
+    (e) => {
+      if (drag?.active) e.preventDefault();
+    },
+    true,
+  );
   tree.addEventListener("contextmenu", (e) => {
     if (drag?.active || drag?.timer) e.preventDefault();
   });

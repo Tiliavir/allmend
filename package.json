@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {},
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@playwright/test": "1.65.2"
   }
 }

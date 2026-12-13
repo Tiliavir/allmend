@@ -16,6 +16,7 @@ test: $(VENDOR)
 
 lint:
 	golangci-lint run ./...
+	npx biome ci   # JS/TS in ui/static, tests/e2e, tools/vendor (biome.json; needs npm ci)
 
 # Everything CI runs, locally.
 check: lint test validate

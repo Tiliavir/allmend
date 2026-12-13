@@ -18,12 +18,13 @@ const timeFmt = new Intl.DateTimeFormat("de-CH", {
 
 function stateText(e) {
   if (e.foreign) return "Mit einem anderen Konto erfasst – wird mit diesem Konto nicht übertragen.";
-  if (e.state === "abgelehnt") return `Vom Server abgelehnt (${e.status}). Öffne die Antwort, korrigiere die Eingaben und sende das Formular erneut, oder verwirf den Eintrag.`;
+  if (e.state === "abgelehnt")
+    return `Vom Server abgelehnt (${e.status}). Öffne die Antwort, korrigiere die Eingaben und sende das Formular erneut, oder verwirf den Eintrag.`;
   return "Wartet auf Übertragung.";
 }
 
 function render(s) {
-  if (!s || s.type !== "outbox") return;
+  if (s?.type !== "outbox") return;
   list.replaceChildren();
   for (const e of s.entries) {
     const li = tpl.content.firstElementChild.cloneNode(true);
@@ -42,7 +43,10 @@ function render(s) {
     list.append(li);
   }
   empty.hidden = s.entries.length > 0;
-  const msg = { offline: "Allmend ist nicht erreichbar – die Einträge warten.", anmelden: "Bitte melde dich neu an; danach werden die Einträge übertragen." }[s.result];
+  const msg = {
+    offline: "Allmend ist nicht erreichbar – die Einträge warten.",
+    anmelden: "Bitte melde dich neu an; danach werden die Einträge übertragen.",
+  }[s.result];
   status.hidden = !msg;
   status.textContent = msg ?? "";
 }

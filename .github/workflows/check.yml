@@ -39,6 +39,14 @@ jobs:
         with:
           # Prebuilt binary; building it from source took ~70 s per run.
           version: v2.15.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      # JS/TS (ui/static, tests/e2e, tools/vendor): lint and format, biome.json.
+      - run: npx biome ci
 
   validate:
     name: W3C validation
@@ -81,6 +89,10 @@ jobs:
       - run: npm ci --ignore-scripts
       # Chrome is preinstalled on the runner (channel "chrome").
       - run: npx playwright test
+      # Races in the service worker showed only when the offline tests ran
+      # again and again; two more rounds (~1 min) catch them early.
+      - name: Offline tests, repeated
+        run: npx playwright test offline.spec.ts --repeat-each=2
 
   docker:
     name: Docker build
