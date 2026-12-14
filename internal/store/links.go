@@ -35,7 +35,7 @@ func scanLink(row interface{ Scan(...any) error }) (links.Link, error) {
 
 // List returns all links ordered by position.
 func (r *Links) List(ctx context.Context) ([]links.Link, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+linkCols+` FROM links ORDER BY position, name`)
+	rows, err := query(ctx, r.s.db, `SELECT `+linkCols+` FROM links ORDER BY position, name`)
 	if err != nil {
 		return nil, fmt.Errorf("store.Links.List: %w", err)
 	}
@@ -53,7 +53,7 @@ func (r *Links) List(ctx context.Context) ([]links.Link, error) {
 
 // Get loads one link.
 func (r *Links) Get(ctx context.Context, id string) (links.Link, error) {
-	l, err := scanLink(r.s.db.QueryRowContext(ctx, `SELECT `+linkCols+` FROM links WHERE id = ?`, id))
+	l, err := scanLink(queryRow(ctx, r.s.db, `SELECT `+linkCols+` FROM links WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return l, links.ErrNotFound
 	}
@@ -65,7 +65,7 @@ func (r *Links) Get(ctx context.Context, id string) (links.Link, error) {
 
 // Insert adds a link.
 func (r *Links) Insert(ctx context.Context, l links.Link) error {
-	_, err := r.s.db.ExecContext(ctx, `INSERT INTO links (`+linkCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+	_, err := exec(ctx, r.s.db, `INSERT INTO links (`+linkCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
 		l.ID, l.Name, l.URL, l.Description, l.Icon, b2i(l.Public), l.Position, fmtTime(l.CreatedAt), fmtTime(l.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("store.Links.Insert: %w", err)

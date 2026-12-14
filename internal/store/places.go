@@ -35,7 +35,7 @@ func scanList(row interface{ Scan(...any) error }) (places.List, error) {
 
 // Lists returns an owner's trips, newest range first; trips without range last.
 func (r *Places) Lists(ctx context.Context, owner string) ([]places.List, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+listCols+` FROM place_lists l WHERE l.owner_id = ?
+	rows, err := query(ctx, r.s.db, `SELECT `+listCols+` FROM place_lists l WHERE l.owner_id = ?
 ORDER BY l.date_from = '', l.date_from DESC, l.name COLLATE NOCASE`, owner)
 	if err != nil {
 		return nil, fmt.Errorf("store.Places.Lists: %w", err)
@@ -54,7 +54,7 @@ ORDER BY l.date_from = '', l.date_from DESC, l.name COLLATE NOCASE`, owner)
 
 // List returns one trip of an owner with its places.
 func (r *Places) List(ctx context.Context, owner, id string) (places.List, []places.Place, error) {
-	l, err := scanList(r.s.db.QueryRowContext(ctx, `SELECT `+listCols+` FROM place_lists l WHERE l.owner_id = ? AND l.id = ?`, owner, id))
+	l, err := scanList(queryRow(ctx, r.s.db, `SELECT `+listCols+` FROM place_lists l WHERE l.owner_id = ? AND l.id = ?`, owner, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return l, nil, places.ErrNotFound
 	}
@@ -238,7 +238,6 @@ VALUES (?,?,?,?,?,?,?,?,?,?)`); err != nil {
 		return err
 	}
 	defer func() { _ = sink.stays.Close() }()
-	sink.ctx = ctx
 	done, err := fill(sink)
 	if err != nil {
 		return err
@@ -250,24 +249,23 @@ VALUES (?,?,?,?,?,?,?,?,?,?)`); err != nil {
 }
 
 type importSink struct {
-	ctx        context.Context
 	owner, imp string
 	pts, stays *sql.Stmt
 }
 
-func (s *importSink) Point(p places.Point) error {
+func (s *importSink) Point(ctx context.Context, p places.Point) error {
 	var off any
 	if p.Offset != nil {
 		off = *p.Offset
 	}
-	if _, err := s.pts.ExecContext(s.ctx, s.owner, s.imp, fmtPoint(p.At), off, p.Day, p.Latitude, p.Longitude); err != nil {
+	if _, err := s.pts.ExecContext(ctx, s.owner, s.imp, fmtPoint(p.At), off, p.Day, p.Latitude, p.Longitude); err != nil {
 		return fmt.Errorf("store.Places.InsertImport point: %w", err)
 	}
 	return nil
 }
 
-func (s *importSink) Stay(st places.Stay) error {
-	if _, err := s.stays.ExecContext(s.ctx, s.owner, s.imp, fmtPoint(st.Start), fmtPoint(st.End), st.Offset, st.Day, st.EndDay, st.Latitude, st.Longitude, st.SemanticType); err != nil {
+func (s *importSink) Stay(ctx context.Context, st places.Stay) error {
+	if _, err := s.stays.ExecContext(ctx, s.owner, s.imp, fmtPoint(st.Start), fmtPoint(st.End), st.Offset, st.Day, st.EndDay, st.Latitude, st.Longitude, st.SemanticType); err != nil {
 		return fmt.Errorf("store.Places.InsertImport stay: %w", err)
 	}
 	return nil
@@ -336,10 +334,9 @@ func (r *Places) PointsBetween(ctx context.Context, owner, fromDay, toDay string
 }
 
 // points runs a SELECT with a fixed WHERE clause; where is always a
-// constant from this file, values go through args.
-func (r *Places) points(ctx context.Context, where string, args ...any) ([]places.Point, error) {
-	//nolint:gosec // where is a constant of this file, values are bound
-	rows, err := r.s.db.QueryContext(ctx, `SELECT at, utc_offset_min, day, latitude, longitude FROM place_points WHERE `+where, args...)
+// constant (constSQL), values go through args.
+func (r *Places) points(ctx context.Context, where constSQL, args ...any) ([]places.Point, error) {
+	rows, err := query(ctx, r.s.db, `SELECT at, utc_offset_min, day, latitude, longitude FROM place_points WHERE `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store.Places points: %w", err)
 	}
@@ -401,7 +398,7 @@ UNION ALL SELECT latitude, longitude FROM places WHERE owner_id = ?1`
 // Heat counts per cell of size deg inside b. Cells are anchored at -90/-180
 // so they do not move with the view.
 func (r *Places) Heat(ctx context.Context, owner string, deg float64, b places.Box) ([]places.Cell, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT CAST((latitude + 90) / ?2 AS INTEGER) i, CAST((longitude + 180) / ?2 AS INTEGER) j, COUNT(*)
+	rows, err := query(ctx, r.s.db, `SELECT CAST((latitude + 90) / ?2 AS INTEGER) i, CAST((longitude + 180) / ?2 AS INTEGER) j, COUNT(*)
 FROM (`+heatSource+`)
 WHERE latitude BETWEEN ?3 AND ?4 AND longitude BETWEEN ?5 AND ?6 GROUP BY i, j`, owner, deg, b.South, b.North, b.West, b.East)
 	if err != nil {
@@ -424,7 +421,7 @@ WHERE latitude BETWEEN ?3 AND ?4 AND longitude BETWEEN ?5 AND ?6 GROUP BY i, j`,
 // Bounds is the box around everything Heat counts.
 func (r *Places) Bounds(ctx context.Context, owner string) (places.Box, bool, error) {
 	var s, w, n, e sql.NullFloat64
-	err := r.s.db.QueryRowContext(ctx, `SELECT MIN(latitude), MIN(longitude), MAX(latitude), MAX(longitude) FROM (`+heatSource+`)`, owner).Scan(&s, &w, &n, &e)
+	err := queryRow(ctx, r.s.db, `SELECT MIN(latitude), MIN(longitude), MAX(latitude), MAX(longitude) FROM (`+heatSource+`)`, owner).Scan(&s, &w, &n, &e)
 	if err != nil {
 		return places.Box{}, false, fmt.Errorf("store.Places.Bounds: %w", err)
 	}

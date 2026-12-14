@@ -30,7 +30,7 @@ func scanGame(row interface{ Scan(...any) error }) (schiffe.Game, error) {
 
 // Games lists the games of a player, newest first (without ships and shots).
 func (r *Schiffe) Games(ctx context.Context, player string) ([]schiffe.Game, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+gameCols+` FROM games WHERE player_a = ? OR player_b = ? ORDER BY updated_at DESC`, player, player)
+	rows, err := query(ctx, r.s.db, `SELECT `+gameCols+` FROM games WHERE player_a = ? OR player_b = ? ORDER BY updated_at DESC`, player, player)
 	if err != nil {
 		return nil, fmt.Errorf("store.Schiffe.Games: %w", err)
 	}
@@ -48,7 +48,7 @@ func (r *Schiffe) Games(ctx context.Context, player string) ([]schiffe.Game, err
 
 // Get loads a game with fleets and shots.
 func (r *Schiffe) Get(ctx context.Context, id string) (schiffe.Game, error) {
-	g, err := scanGame(r.s.db.QueryRowContext(ctx, `SELECT `+gameCols+` FROM games WHERE id = ?`, id))
+	g, err := scanGame(queryRow(ctx, r.s.db, `SELECT `+gameCols+` FROM games WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, schiffe.ErrNotFound
 	}

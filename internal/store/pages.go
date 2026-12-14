@@ -68,7 +68,7 @@ func (r *Pages) access(ctx context.Context, ps []pages.Page) error {
 
 // List returns all pages that are not deleted, by parent and position.
 func (r *Pages) List(ctx context.Context) ([]pages.Page, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+pageCols+` FROM pages WHERE deleted_at IS NULL ORDER BY parent_id, position, title`)
+	rows, err := query(ctx, r.s.db, `SELECT `+pageCols+` FROM pages WHERE deleted_at IS NULL ORDER BY parent_id, position, title`)
 	if err != nil {
 		return nil, fmt.Errorf("store.Pages.List: %w", err)
 	}
@@ -89,7 +89,7 @@ func (r *Pages) List(ctx context.Context) ([]pages.Page, error) {
 
 // BySlug loads one page that is not deleted.
 func (r *Pages) BySlug(ctx context.Context, slug string) (pages.Page, error) {
-	p, err := r.scan(ctx, r.s.db.QueryRowContext(ctx, `SELECT `+pageCols+` FROM pages WHERE slug = ? AND deleted_at IS NULL`, slug))
+	p, err := r.scan(ctx, queryRow(ctx, r.s.db, `SELECT `+pageCols+` FROM pages WHERE slug = ? AND deleted_at IS NULL`, slug))
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, pages.ErrNotFound
 	}
@@ -138,7 +138,7 @@ func livePage(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 // nextPosition is the position after the last child of parent ("" = top level).
 func nextPosition(ctx context.Context, tx *sql.Tx, parent string) (int, error) {
 	var n int
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position) + 1, 0) FROM pages WHERE parent_id IS ? AND deleted_at IS NULL`, nullStr(parent)).Scan(&n)
+	err := queryRow(ctx, tx, `SELECT COALESCE(MAX(position) + 1, 0) FROM pages WHERE parent_id IS ? AND deleted_at IS NULL`, nullStr(parent)).Scan(&n)
 	return n, err
 }
 
@@ -161,7 +161,7 @@ func (r *Pages) Insert(ctx context.Context, p pages.Page) error {
 	if p.Position, err = nextPosition(ctx, tx, p.ParentID); err != nil {
 		return fmt.Errorf("store.Pages.Insert position: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO pages (`+pageCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if _, err := exec(ctx, tx, `INSERT INTO pages (`+pageCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		p.ID, p.Slug, nullStr(p.ParentID), p.Position, p.Title, p.Body, p.Version, p.OwnerID, b2i(p.ReadAll), b2i(p.WriteAll), fmtTime(p.CreatedAt), fmtTime(p.UpdatedAt), p.UpdatedBy); err != nil {
 		return fmt.Errorf("store.Pages.Insert: %w", err)
 	}
@@ -317,7 +317,7 @@ func (r *Pages) Delete(ctx context.Context, pageID, by string, at time.Time) err
 	if err != nil {
 		return fmt.Errorf("store.Pages.Delete position: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE pages SET parent_id = ?, position = ? + position WHERE parent_id = ?`, nullStr(parent.String), next, pageID); err != nil {
+	if _, err := exec(ctx, tx, `UPDATE pages SET parent_id = ?, position = ? + position WHERE parent_id = ?`, nullStr(parent.String), next, pageID); err != nil {
 		return fmt.Errorf("store.Pages.Delete children: %w", err)
 	}
 	return tx.Commit()

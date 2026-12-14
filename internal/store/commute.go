@@ -36,11 +36,11 @@ func (r *Commute) Years(ctx context.Context, ownerID string) ([]int, error) {
 
 const yearCols = `id, owner_id, year, version, car_dist_km, train_dist_km, bike_dist_km, rate_low_cents, rate_high_cents, threshold_km, created_at, updated_at`
 
-func (r *Commute) one(ctx context.Context, where string, args ...any) (commute.Year, error) {
+func (r *Commute) one(ctx context.Context, where constSQL, args ...any) (commute.Year, error) {
 	var y commute.Year
 	var low, high, thr sql.NullFloat64
 	var c, u string
-	err := r.s.db.QueryRowContext(ctx, `SELECT `+yearCols+` FROM commute_years WHERE `+where, args...).
+	err := queryRow(ctx, r.s.db, `SELECT `+yearCols+` FROM commute_years WHERE `+where, args...).
 		Scan(&y.ID, &y.OwnerID, &y.Year, &y.Version, &y.CarDistKm, &y.TrainDistKm, &y.BikeDistKm, &low, &high, &thr, &c, &u)
 	if errors.Is(err, sql.ErrNoRows) {
 		return y, commute.ErrNotFound
@@ -116,7 +116,7 @@ func (r *Commute) Insert(ctx context.Context, y commute.Year) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(ctx, `INSERT INTO commute_years (`+yearCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = exec(ctx, tx, `INSERT INTO commute_years (`+yearCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
 		y.ID, y.OwnerID, y.Year, y.Version, y.CarDistKm, y.TrainDistKm, y.BikeDistKm, nullF(y.RateLowCents), nullF(y.RateHighCents), nullF(y.ThresholdKm), fmtTime(y.CreatedAt), fmtTime(y.UpdatedAt))
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {

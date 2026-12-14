@@ -35,8 +35,8 @@ func scanAccount(row interface{ Scan(...any) error }) (account.Account, error) {
 	return a, err
 }
 
-func (r *Accounts) one(ctx context.Context, where string, arg any) (account.Account, error) {
-	a, err := scanAccount(r.s.db.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts WHERE `+where, arg))
+func (r *Accounts) one(ctx context.Context, where constSQL, arg any) (account.Account, error) {
+	a, err := scanAccount(queryRow(ctx, r.s.db, `SELECT `+accountCols+` FROM accounts WHERE `+where, arg))
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, account.ErrNotFound
 	}
@@ -64,7 +64,7 @@ func (r *Accounts) ByGoogleSub(ctx context.Context, sub string) (account.Account
 
 // List returns all accounts ordered by name and e-mail.
 func (r *Accounts) List(ctx context.Context) ([]account.Account, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+accountCols+` FROM accounts ORDER BY name COLLATE NOCASE, email`)
+	rows, err := query(ctx, r.s.db, `SELECT `+accountCols+` FROM accounts ORDER BY name COLLATE NOCASE, email`)
 	if err != nil {
 		return nil, fmt.Errorf("store.Accounts.List: %w", err)
 	}

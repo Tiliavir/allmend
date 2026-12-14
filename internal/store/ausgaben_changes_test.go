@@ -30,7 +30,7 @@ func TestAusgabenNews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expense := func(who string, desc string, amount int64) ausgaben.Entry {
+	expense := func(who, desc string, amount int64) ausgaben.Entry {
 		return ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: "2026-03-01", Description: desc, Category: "groceries",
 			Amount: amount, Currency: "EUR", PaidBy: who, Shares: ausgaben.Equal(g, amount, who, g.Members)}
 	}
