@@ -38,7 +38,7 @@ jobs:
       # The version is pinned once, in the Makefile (also used by make lint).
       - id: golangci
         run: echo "version=$(make -s golangci-lint-version)" >> "$GITHUB_OUTPUT"
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           # Prebuilt binary; building it from source took ~70 s per run.
           version: ${{ steps.golangci.outputs.version }}
@@ -49,7 +49,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci --ignore-scripts
       # JS/TS (ui/static, tests/e2e, tools/vendor): lint and format, biome.json.
-      - run: npx biome ci
+      - run: npm run lint:js
 
   validate:
     name: W3C validation
@@ -91,20 +91,20 @@ jobs:
       - run: make vendor
       - run: npm ci --ignore-scripts
       # Chrome is preinstalled on the runner (channel "chrome").
-      - run: npx playwright test
+      - run: npm run e2e
       # Races in the service worker showed only when the offline tests ran
       # again and again; two more rounds (~1 min) catch them early.
       - name: Offline tests, repeated
-        run: npx playwright test offline.spec.ts --repeat-each=2
+        run: npm run e2e -- offline.spec.ts --repeat-each=2
 
   docker:
     name: Docker build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build image (smoke test)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           # Both release platforms; arm64 is cross-compiled, no emulation.
