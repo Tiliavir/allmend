@@ -307,8 +307,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, code int) {
 // to is always a path built by the handler, never request input.
 func (s *Server) redirect(w http.ResponseWriter, r *http.Request, to, flash string) {
 	if flash != "" {
-		//nolint:gosec // Secure is config-driven (false only for plain-HTTP development)
-		http.SetCookie(w, &http.Cookie{Name: "allmend_flash", Value: url.QueryEscape(flash), Path: "/", HttpOnly: true, Secure: s.Sessions.Secure, SameSite: http.SameSiteLaxMode, MaxAge: 60})
+		http.SetCookie(w, &http.Cookie{Name: "allmend_flash", Value: url.QueryEscape(flash), Path: "/", HttpOnly: true, Secure: s.Sessions.Secure, SameSite: http.SameSiteLaxMode, MaxAge: 60}) //nolint:gosec // NOSONAR: Secure comes from ALLMEND_SECURE_COOKIE (default true; false only for plain-HTTP development)
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther) //nolint:gosec // see above: internal paths only
 }
@@ -318,8 +317,7 @@ func takeFlash(w http.ResponseWriter, r *http.Request) string {
 	if err != nil {
 		return ""
 	}
-	//nolint:gosec // clears the cookie; nothing to protect
-	http.SetCookie(w, &http.Cookie{Name: "allmend_flash", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: "allmend_flash", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode}) //nolint:gosec // NOSONAR: only clears the cookie, nothing to protect
 	v, err := url.QueryUnescape(c.Value)
 	if err != nil {
 		return ""

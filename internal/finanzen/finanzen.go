@@ -32,6 +32,12 @@ var AssetKinds = []struct {
 	Label string
 }{{Konto, "Konto"}, {Bauspar, "Bausparvertrag"}, {Vorsorge, "Vorsorge"}, {Sachwert, "Sachwert"}}
 
+// Validation messages used by several checks.
+const (
+	msgCurrency = "Währung muss ein ISO-Code wie EUR sein"
+	msgCents    = "Beträge müssen zwischen 0 und 100 Mrd. liegen"
+)
+
 // Label is the German name of k.
 func (k AssetKind) Label() string {
 	for _, x := range AssetKinds {
@@ -329,8 +335,8 @@ func CheckAsset(a Asset) error {
 	p.add(strings.TrimSpace(a.Name) == "" || len([]rune(a.Name)) > 80, "Name fehlt oder ist zu lang")
 	p.add(a.Kind.Label() == string(a.Kind), "Art ist unbekannt")
 	p.add(len([]rune(a.Category)) > 60, "Kategorie ist zu lang")
-	p.add(!ValidCurrency(a.Currency), "Währung muss ein ISO-Code wie EUR sein")
-	p.add(badCents(a.ValueCents, a.TaxAllowanceCents, a.CostCents, a.PaidInCents, a.DistributionsCents), "Beträge müssen zwischen 0 und 100 Mrd. liegen")
+	p.add(!ValidCurrency(a.Currency), msgCurrency)
+	p.add(badCents(a.ValueCents, a.TaxAllowanceCents, a.CostCents, a.PaidInCents, a.DistributionsCents), msgCents)
 	p.add(a.AsOf != "" && !ValidDate(a.AsOf), "Stand ist kein gültiges Datum")
 	p.add(a.MaturityDate != "" && !ValidDate(a.MaturityDate), "Fälligkeit ist kein gültiges Datum")
 	p.add(a.MaturityDate != "" && a.Kind != Bauspar, "Fälligkeit gibt es nur bei Bausparverträgen")
@@ -343,7 +349,7 @@ func CheckSecurity(s Security) error {
 	var p Problems
 	p.add(strings.TrimSpace(s.Name) == "" || len([]rune(s.Name)) > 80, "Name fehlt oder ist zu lang")
 	p.add(KindLabel(s.Kind) == s.Kind, "Art ist unbekannt")
-	p.add(!ValidCurrency(s.Currency), "Währung muss ein ISO-Code wie EUR sein")
+	p.add(!ValidCurrency(s.Currency), msgCurrency)
 	p.add(s.ISIN != "" && !isinRe.MatchString(s.ISIN), "ISIN hat nicht das Format DE0001234567")
 	p.add(len(s.Ticker) > 20, "Ticker ist zu lang")
 	p.add(s.Symbol != "" && !symbolRe.MatchString(s.Symbol), "Kurssymbol enthält unerlaubte Zeichen")
@@ -393,7 +399,7 @@ func CheckTransaction(t Transaction) error {
 	p.add(!ValidDate(t.Date), "Datum fehlt oder ist ungültig")
 	p.add(t.Type != Buy && t.Type != Sell, "Typ muss Kauf oder Verkauf sein")
 	p.add(!(t.Quantity > 0 && t.Quantity < 1e9) || math.IsNaN(t.Quantity), "Stückzahl muss grösser als 0 sein")
-	p.add(badCents(t.PriceCents, t.FeesCents, t.TaxesCents), "Beträge müssen zwischen 0 und 100 Mrd. liegen")
+	p.add(badCents(t.PriceCents, t.FeesCents, t.TaxesCents), msgCents)
 	return p.Err()
 }
 
@@ -401,7 +407,7 @@ func CheckTransaction(t Transaction) error {
 func CheckDividend(d Dividend) error {
 	var p Problems
 	p.add(!ValidDate(d.Date), "Datum fehlt oder ist ungültig")
-	p.add(!ValidCurrency(d.Currency), "Währung muss ein ISO-Code wie EUR sein")
+	p.add(!ValidCurrency(d.Currency), msgCurrency)
 	p.add(d.AmountCents <= 0 || d.AmountCents > maxCents, "Betrag muss grösser als 0 sein")
 	return p.Err()
 }
@@ -410,9 +416,9 @@ func CheckDividend(d Dividend) error {
 func CheckYear(y Year) error {
 	var p Problems
 	p.add(y.Year < 1900 || y.Year > 2200, "Jahr ist ungültig")
-	p.add(!ValidCurrency(y.Currency), "Währung muss ein ISO-Code wie EUR sein")
+	p.add(!ValidCurrency(y.Currency), msgCurrency)
 	p.add(badCents(y.IncomeCents, y.TaxCents, y.PensionCents, y.CashCents, y.BausparCents, y.StocksCents, y.FundsCents, y.RealEstateCents),
-		"Beträge müssen zwischen 0 und 100 Mrd. liegen")
+		msgCents)
 	p.add(len(y.Comment) > 20000, "Kommentar ist zu lang")
 	return p.Err()
 }

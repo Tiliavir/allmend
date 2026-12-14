@@ -158,7 +158,9 @@ func (p *Provider) Verify(ctx context.Context, raw, nonce string) (Claims, error
 		return c, err
 	}
 	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if err := rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig); err != nil {
+	// Sonar exception: Google signs ID tokens with RS256 (RSASSA-PKCS1-v1_5);
+	// this only verifies such a signature, nothing is encrypted.
+	if err := rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig); err != nil { // NOSONAR
 		return c, fmt.Errorf("%w: signature", ErrInvalid)
 	}
 	pb, err := base64.RawURLEncoding.DecodeString(parts[1])

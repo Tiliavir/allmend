@@ -80,8 +80,8 @@ type Import struct {
 
 // ImportSink takes the rows of one import inside its transaction.
 type ImportSink interface {
-	Point(Point) error
-	Stay(Stay) error
+	Point(context.Context, Point) error
+	Stay(context.Context, Stay) error
 }
 
 // Cell is one heatmap cell: its centre and the number of points in it.

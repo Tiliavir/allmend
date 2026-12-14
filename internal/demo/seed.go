@@ -41,7 +41,6 @@ type Deps struct {
 
 type seeder struct {
 	Deps
-	ctx   context.Context
 	rnd   *rand.Rand
 	today time.Time // local date, midnight
 	loc   *time.Location
@@ -52,14 +51,14 @@ type seeder struct {
 // current year always has data; the same seed gives the same data.
 func Seed(ctx context.Context, d Deps, now time.Time, loc *time.Location) (account.Account, error) {
 	y, m, day := now.In(loc).Date()
-	s := &seeder{Deps: d, ctx: ctx, rnd: rand.New(rand.NewPCG(1866, 2026)), today: time.Date(y, m, day, 0, 0, 0, 0, time.UTC), loc: loc} //nolint:gosec // demo data, not security
+	s := &seeder{Deps: d, rnd: rand.New(rand.NewPCG(1866, 2026)), today: time.Date(y, m, day, 0, 0, 0, 0, time.UTC), loc: loc} //nolint:gosec // demo data, not security
 	anna, err := d.Accounts.Repo.ByEmail(ctx, AdminEmail)
 	if err != nil {
 		return anna, fmt.Errorf("demo: admin: %w", err)
 	}
 	steps := []struct {
 		name string
-		run  func(*family) error
+		run  func(context.Context, *family) error
 	}{
 		{"accounts", s.accounts},
 		{"links", s.links},
@@ -73,7 +72,7 @@ func Seed(ctx context.Context, d Deps, now time.Time, loc *time.Location) (accou
 	}
 	f := &family{anna: anna}
 	for _, st := range steps {
-		if err := st.run(f); err != nil {
+		if err := st.run(ctx, f); err != nil {
 			return anna, fmt.Errorf("demo: seed %s: %w", st.name, err)
 		}
 	}
@@ -88,20 +87,20 @@ func (s *seeder) date(daysAgo int) string {
 
 // ── accounts, links ───────────────────────────────────
 
-func (s *seeder) accounts(f *family) error {
+func (s *seeder) accounts(ctx context.Context, f *family) error {
 	all := []account.Module{account.Velo, account.Arbeitswege, account.Orte, account.Seiten, account.Schiffe, account.Ausgaben}
 	var err error
-	if f.anna, err = s.Accounts.Update(s.ctx, f.anna, f.anna.ID, account.Changes{
+	if f.anna, err = s.Accounts.Update(ctx, f.anna, f.anna.ID, account.Changes{
 		Email: AdminEmail, Name: "Anna", IsAdmin: true, Status: account.Active, Modules: f.anna.Modules,
 	}); err != nil {
 		return err
 	}
 	add := func(email, name string, mods []account.Module) (account.Account, error) {
-		a, err := s.Accounts.Invite(s.ctx, f.anna, account.Changes{Email: email, Name: name, Modules: mods})
+		a, err := s.Accounts.Invite(ctx, f.anna, account.Changes{Email: email, Name: name, Modules: mods})
 		if err != nil {
 			return a, err
 		}
-		return s.Accounts.Update(s.ctx, f.anna, a.ID, account.Changes{Email: email, Name: name, Status: account.Active, Modules: mods})
+		return s.Accounts.Update(ctx, f.anna, a.ID, account.Changes{Email: email, Name: name, Status: account.Active, Modules: mods})
 	}
 	if f.ben, err = add("ben@example.org", "Ben", all); err != nil {
 		return err
@@ -109,11 +108,11 @@ func (s *seeder) accounts(f *family) error {
 	if f.mia, err = add("mia@example.org", "Mia", []account.Module{account.Seiten, account.Schiffe}); err != nil {
 		return err
 	}
-	_, err = s.Accounts.Invite(s.ctx, f.anna, account.Changes{Email: "oma@example.org", Name: "Oma", Modules: []account.Module{account.Seiten}})
+	_, err = s.Accounts.Invite(ctx, f.anna, account.Changes{Email: "oma@example.org", Name: "Oma", Modules: []account.Module{account.Seiten}})
 	return err
 }
 
-func (s *seeder) links(*family) error {
+func (s *seeder) links(ctx context.Context, _ *family) error {
 	for _, l := range []links.Link{
 		{Name: "Aufgaben", URL: "https://aufgaben.example.org", Icon: "check", Description: "Gemeinsame To-dos", Public: true},
 		{Name: "Kalender", URL: "https://kalender.example.org", Icon: "cal", Description: "Familienkalender (CalDAV)", Public: true},
@@ -121,7 +120,7 @@ func (s *seeder) links(*family) error {
 		{Name: "Rezepte", URL: "https://rezepte.example.org", Icon: "book", Description: "Unsere Lieblingsrezepte", Public: true},
 		{Name: "NAS", URL: "https://nas.example.org", Icon: "server", Description: "Dateien und Backups"},
 	} {
-		if _, err := s.Links.Create(s.ctx, l); err != nil {
+		if _, err := s.Links.Create(ctx, l); err != nil {
 			return err
 		}
 	}
@@ -130,25 +129,25 @@ func (s *seeder) links(*family) error {
 
 // ── pages ─────────────────────────────────────────────
 
-func (s *seeder) pages(f *family) error {
-	shop, err := s.Pages.Create(s.ctx, f.anna, "", "Einkaufsliste", "# Wochenmarkt\n\n- [ ] Äpfel\n- [ ] Bergkäse\n- [x] Eier\n- [ ] Brot\n\n# Drogerie\n\n- [ ] Zahnpasta\n- [x] Sonnencreme\n", pages.Public)
+func (s *seeder) pages(ctx context.Context, f *family) error {
+	shop, err := s.Pages.Create(ctx, f.anna, "", "Einkaufsliste", "# Wochenmarkt\n\n- [ ] Äpfel\n- [ ] Bergkäse\n- [x] Eier\n- [ ] Brot\n\n# Drogerie\n\n- [ ] Zahnpasta\n- [x] Sonnencreme\n", pages.Public)
 	if err != nil {
 		return err
 	}
-	if _, err := s.Pages.Save(s.ctx, f.ben, shop.Slug, shop.Version, shop.Title, shop.Body+"\n# Velo\n\n- [ ] Kettenöl\n"); err != nil {
+	if _, err := s.Pages.Save(ctx, f.ben, shop.Slug, shop.Version, shop.Title, shop.Body+"\n# Velo\n\n- [ ] Kettenöl\n"); err != nil {
 		return err
 	}
-	home, err := s.Pages.Create(s.ctx, f.anna, "", "Haus und Technik", "Alles rund ums Haus. Die Unterseiten stehen unten.\n", pages.Public)
+	home, err := s.Pages.Create(ctx, f.anna, "", "Haus und Technik", "Alles rund ums Haus. Die Unterseiten stehen unten.\n", pages.Public)
 	if err != nil {
 		return err
 	}
-	if _, err := s.Pages.Create(s.ctx, f.anna, home.ID, "Heimnetz", "Wie unser Netz aufgebaut ist.\n\n```mermaid\ngraph TD\n  I((Internet)) --> R[Router]\n  R --> W[WLAN]\n  R --> G[Gäste-WLAN]\n  R --> N[NAS]\n  N --> A[Allmend]\n  N --> K[Kalender]\n  W --> P[Laptops und Handys]\n  G --> T[Fernseher]\n```\n\n| Gerät | Netz |\n|---|---|\n| NAS | WLAN, fest |\n| Drucker | WLAN |\n| Fernseher | Gäste |\n", pages.Rights{ReadAll: true}); err != nil {
+	if _, err := s.Pages.Create(ctx, f.anna, home.ID, "Heimnetz", "Wie unser Netz aufgebaut ist.\n\n```mermaid\ngraph TD\n  I((Internet)) --> R[Router]\n  R --> W[WLAN]\n  R --> G[Gäste-WLAN]\n  R --> N[NAS]\n  N --> A[Allmend]\n  N --> K[Kalender]\n  W --> P[Laptops und Handys]\n  G --> T[Fernseher]\n```\n\n| Gerät | Netz |\n|---|---|\n| NAS | WLAN, fest |\n| Drucker | WLAN |\n| Fernseher | Gäste |\n", pages.Rights{ReadAll: true}); err != nil {
 		return err
 	}
-	if _, err := s.Pages.Create(s.ctx, f.ben, home.ID, "Heizung", "Wartung jedes Jahr im September.\n\n- [ ] Termin vereinbaren\n- [ ] Filter kaufen\n", pages.Public); err != nil {
+	if _, err := s.Pages.Create(ctx, f.ben, home.ID, "Heizung", "Wartung jedes Jahr im September.\n\n- [ ] Termin vereinbaren\n- [ ] Filter kaufen\n", pages.Public); err != nil {
 		return err
 	}
-	_, err = s.Pages.Create(s.ctx, f.anna, "", "Sommerferien", "Ideen für den Sommer:\n\n1. Velotour um den Bodensee\n2. Zelten am See\n3. **Ein** Regentag im Museum\n\n- [ ] Zelt prüfen\n- [ ] Fähre nachschauen\n",
+	_, err = s.Pages.Create(ctx, f.anna, "", "Sommerferien", "Ideen für den Sommer:\n\n1. Velotour um den Bodensee\n2. Zelten am See\n3. **Ein** Regentag im Museum\n\n- [ ] Zelt prüfen\n- [ ] Fähre nachschauen\n",
 		pages.Rights{Readers: []string{f.ben.ID, f.mia.ID}, Writers: []string{f.ben.ID}})
 	return err
 }
@@ -157,12 +156,12 @@ func (s *seeder) pages(f *family) error {
 
 var tourNames = []string{"Feierabendrunde", "Hügelrunde", "Seerunde", "Sonntagsausfahrt", "Gravel-Schlaufe", "Zum Bäcker", "Waldrunde", "Über den Pass"}
 
-func (s *seeder) velo(f *family) error {
-	gravel, err := s.Velo.SaveBike(s.ctx, f.anna, velo.Bike{Name: "Gravel", Brand: "Feldweg", Model: "GR 2", Acquired: s.date(900), PurchaseCents: 249000, AccessoriesCents: 18950, Color: "#5c7a3e"})
+func (s *seeder) velo(ctx context.Context, f *family) error {
+	gravel, err := s.Velo.SaveBike(ctx, f.anna, velo.Bike{Name: "Gravel", Brand: "Feldweg", Model: "GR 2", Acquired: s.date(900), PurchaseCents: 249000, AccessoriesCents: 18950, Color: "#5c7a3e"})
 	if err != nil {
 		return err
 	}
-	city, err := s.Velo.SaveBike(s.ctx, f.anna, velo.Bike{Name: "Stadtvelo", Brand: "Altstadt", Acquired: s.date(1600), PurchaseCents: 89000, Color: "#3e5c7a", Notes: "Mit Körbchen."})
+	city, err := s.Velo.SaveBike(ctx, f.anna, velo.Bike{Name: "Stadtvelo", Brand: "Altstadt", Acquired: s.date(1600), PurchaseCents: 89000, Color: "#3e5c7a", Notes: "Mit Körbchen."})
 	if err != nil {
 		return err
 	}
@@ -182,7 +181,7 @@ func (s *seeder) velo(f *family) error {
 			t.ElevationM = int(t.DistanceKm * (6 + s.rnd.Float64()*12))
 			t.Title = tourNames[s.rnd.IntN(len(tourNames))]
 		}
-		if _, err := s.Velo.SaveTour(s.ctx, f.anna, t); err != nil {
+		if _, err := s.Velo.SaveTour(ctx, f.anna, t); err != nil {
 			return err
 		}
 	}
@@ -193,28 +192,28 @@ func (s *seeder) velo(f *family) error {
 		{BikeID: gravel.ID, Date: s.date(40), CostCents: 12000, Title: "Service"},
 		{BikeID: city.ID, Date: s.date(500), CostCents: 1890, Title: "Licht"},
 	} {
-		if _, err := s.Velo.SaveRepair(s.ctx, f.anna, r); err != nil {
+		if _, err := s.Velo.SaveRepair(ctx, f.anna, r); err != nil {
 			return err
 		}
 	}
 	y := s.today.Year()
 	for year, c := range map[int]string{y - 2: "Das erste Jahr mit dem **Gravel**.", y - 1: "Viel Regen im Frühling, dafür ein langer Herbst."} {
-		if err := s.Velo.SetComment(s.ctx, f.anna, year, c); err != nil {
+		if err := s.Velo.SetComment(ctx, f.anna, year, c); err != nil {
 			return err
 		}
 	}
 	for i := range 3 {
 		m := s.today.AddDate(0, -i, 0)
-		if err := s.Velo.SetGoal(s.ctx, f.anna, m.Year(), int(m.Month()), float64(200+50*i)); err != nil {
+		if err := s.Velo.SetGoal(ctx, f.anna, m.Year(), int(m.Month()), float64(200+50*i)); err != nil {
 			return err
 		}
 	}
-	mtb, err := s.Velo.SaveBike(s.ctx, f.ben, velo.Bike{Name: "Bergvelo", Color: "#7a3e5c"})
+	mtb, err := s.Velo.SaveBike(ctx, f.ben, velo.Bike{Name: "Bergvelo", Color: "#7a3e5c"})
 	if err != nil {
 		return err
 	}
 	for i := 3; i < 400; i += 9 + s.rnd.IntN(9) {
-		if _, err := s.Velo.SaveTour(s.ctx, f.ben, velo.Tour{Date: s.date(i), BikeID: mtb.ID, DistanceKm: round1(15 + s.rnd.Float64()*30), ElevationM: 300 + s.rnd.IntN(700), Title: "Trail"}); err != nil {
+		if _, err := s.Velo.SaveTour(ctx, f.ben, velo.Tour{Date: s.date(i), BikeID: mtb.ID, DistanceKm: round1(15 + s.rnd.Float64()*30), ElevationM: 300 + s.rnd.IntN(700), Title: "Trail"}); err != nil {
 			return err
 		}
 	}
@@ -227,7 +226,7 @@ func round1(f float64) float64 { return math.Round(f*10) / 10 }
 
 var workdays = [12]float64{21, 20, 22, 20, 20, 21, 23, 21, 22, 21, 20, 19}
 
-func (s *seeder) commute(f *family) error {
+func (s *seeder) commute(ctx context.Context, f *family) error {
 	for _, p := range []struct {
 		a              account.Account
 		car, train, bk float64
@@ -253,7 +252,7 @@ func (s *seeder) commute(f *family) error {
 				m.CarTrain = left - m.HomeOffice - m.Bike
 				y.Months[i] = m
 			}
-			if _, err := s.Commute.Create(s.ctx, p.a, y); err != nil {
+			if _, err := s.Commute.Create(ctx, p.a, y); err != nil {
 				return err
 			}
 		}
@@ -275,7 +274,7 @@ var basel = [][2]float64{{47.5480, 7.5880}, {47.5560, 7.5930}, {47.5600, 7.6000}
 
 // places seeds a trip from a KML file and the location history from a
 // Timeline.json, both through the importers.
-func (s *seeder) places(f *family) error {
+func (s *seeder) places(ctx context.Context, f *family) error {
 	first := s.today.AddDate(0, 0, -60)
 	var kml strings.Builder
 	kml.WriteString(`<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Bodensee-Runde</name>` +
@@ -292,12 +291,12 @@ func (s *seeder) places(f *family) error {
 	}
 	kml.WriteString(`</coordinates></LineString></Placemark></Document></kml>`)
 	trip := places.TripForm{DateFrom: first.Format(time.DateOnly), DateTo: first.AddDate(0, 0, 2).Format(time.DateOnly)}
-	if _, err := s.Places.ImportTrip(s.ctx, f.anna, "bodensee.kml", []byte(kml.String()), trip); err != nil {
+	if _, err := s.Places.ImportTrip(ctx, f.anna, "bodensee.kml", []byte(kml.String()), trip); err != nil {
 		return err
 	}
 	ben := `<kml><Document><name>Toskana</name><Placemark><name>Siena</name><Point><coordinates>11.3308,43.3188</coordinates></Point></Placemark>` +
 		`<Placemark><name>Florenz</name><Point><coordinates>11.2558,43.7696</coordinates></Point></Placemark></Document></kml>`
-	if _, err := s.Places.ImportTrip(s.ctx, f.ben, "toskana.kml", []byte(ben), places.TripForm{DateFrom: s.date(120), DateTo: s.date(110)}); err != nil {
+	if _, err := s.Places.ImportTrip(ctx, f.ben, "toskana.kml", []byte(ben), places.TripForm{DateFrom: s.date(120), DateTo: s.date(110)}); err != nil {
 		return err
 	}
 
@@ -352,33 +351,33 @@ func (s *seeder) places(f *family) error {
 		path(back, local(day, 17, 10), 6*time.Minute)
 	}
 	tl := `{"semanticSegments":[` + strings.Join(segs, ",") + `],"rawSignals":[],"userLocationProfile":{}}`
-	_, err := s.Places.ImportTimeline(s.ctx, f.anna, "Timeline.json", strings.NewReader(tl))
+	_, err := s.Places.ImportTimeline(ctx, f.anna, "Timeline.json", strings.NewReader(tl))
 	return err
 }
 
 // ── schiffe ───────────────────────────────────────────
 
-func (s *seeder) schiffe(f *family) error {
+func (s *seeder) schiffe(ctx context.Context, f *family) error {
 	// A finished classic game, a salvo game and a sea-mines game in the middle.
-	if err := s.game(f.mia, f.anna, schiffe.Classic, -1); err != nil {
+	if err := s.game(ctx, f.mia, f.anna, schiffe.Classic, -1); err != nil {
 		return err
 	}
-	if err := s.game(f.anna, f.ben, schiffe.Salvo, 6); err != nil {
+	if err := s.game(ctx, f.anna, f.ben, schiffe.Salvo, 6); err != nil {
 		return err
 	}
-	return s.game(f.ben, f.anna, schiffe.Mines, 14)
+	return s.game(ctx, f.ben, f.anna, schiffe.Mines, 14)
 }
 
 // game plays turns (−1: until the end) with random but legal shots.
-func (s *seeder) game(a, b account.Account, v schiffe.Variant, turns int) error {
-	g, err := s.Schiffe.Challenge(s.ctx, a, b.ID, v, false, true)
+func (s *seeder) game(ctx context.Context, a, b account.Account, v schiffe.Variant, turns int) error {
+	g, err := s.Schiffe.Challenge(ctx, a, b.ID, v, false, true)
 	if err != nil {
 		return err
 	}
 	n := v.Size()
 	for _, p := range []account.Account{a, b} {
 		ships, mines := schiffe.RandomSetup(s.rnd, n, v.Mines(), false)
-		if g, err = s.Schiffe.Place(s.ctx, p, g.ID, ships, mines); err != nil {
+		if g, err = s.Schiffe.Place(ctx, p, g.ID, ships, mines); err != nil {
 			return err
 		}
 	}
@@ -413,7 +412,7 @@ func (s *seeder) game(a, b account.Account, v schiffe.Variant, turns int) error 
 				}
 			}
 		}
-		if g, _, err = s.Schiffe.Fire(s.ctx, p, g.ID, cells, ship); err != nil {
+		if g, _, err = s.Schiffe.Fire(ctx, p, g.ID, cells, ship); err != nil {
 			return err
 		}
 	}
@@ -422,14 +421,14 @@ func (s *seeder) game(a, b account.Account, v schiffe.Variant, turns int) error 
 
 // ── ausgaben ──────────────────────────────────────────
 
-func (s *seeder) ausgaben(f *family) error {
+func (s *seeder) ausgaben(ctx context.Context, f *family) error {
 	// Two days ago: the group and its history. Anna looked at it the day
 	// after; then Ben changed things, which her next visit marks.
 	now := s.Ausgaben.Now
 	defer func() { s.Ausgaben.Now = now }()
 	at := func(ago time.Duration) { s.Ausgaben.Now = func() time.Time { return now().Add(-ago) } }
 	at(48 * time.Hour)
-	g, err := s.Ausgaben.CreateGroup(s.ctx, f.anna, "Haushalt", []string{f.ben.ID})
+	g, err := s.Ausgaben.CreateGroup(ctx, f.anna, "Haushalt", []string{f.ben.ID})
 	if err != nil {
 		return err
 	}
@@ -447,7 +446,7 @@ func (s *seeder) ausgaben(f *family) error {
 		{"Strom", "electricity", 86_00, f.ben, 28},
 	} {
 		next := ausgaben.Clamp(first.Format("2006-01"), r.day)
-		if _, err := s.Ausgaben.SaveRecurring(s.ctx, r.payer, ausgaben.Recurring{GroupID: g.ID, Description: r.desc, Category: r.cat,
+		if _, err := s.Ausgaben.SaveRecurring(ctx, r.payer, ausgaben.Recurring{GroupID: g.ID, Description: r.desc, Category: r.cat,
 			Amount: r.amount, Currency: "EUR", PaidBy: r.payer.ID, Shares: ausgaben.Equal(g, r.amount, r.payer.ID, both), Day: r.day, Next: next}); err != nil {
 			return err
 		}
@@ -460,19 +459,19 @@ func (s *seeder) ausgaben(f *family) error {
 			payer = f.ben
 		}
 		amount := int64(800 + s.rnd.IntN(12000))
-		if _, err := s.Ausgaben.SaveEntry(s.ctx, payer, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(4 + i*5), Description: sh.desc,
+		if _, err := s.Ausgaben.SaveEntry(ctx, payer, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(4 + i*5), Description: sh.desc,
 			Category: sh.cat, Amount: amount, Currency: "EUR", PaidBy: payer.ID, Shares: ausgaben.Equal(g, amount, payer.ID, both)}); err != nil {
 			return err
 		}
 	}
 	// A ski weekend in Switzerland, paid by Ben, Anna's share is bigger.
-	if _, err := s.Ausgaben.SaveEntry(s.ctx, f.ben, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(40), Description: "Skipass",
+	if _, err := s.Ausgaben.SaveEntry(ctx, f.ben, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(40), Description: "Skipass",
 		Category: "sports", Amount: 196_00, Currency: "CHF", PaidBy: f.ben.ID, Shares: []ausgaben.Share{{AccountID: f.anna.ID, Amount: 112_00}, {AccountID: f.ben.ID, Amount: 84_00}}}); err != nil {
 		return err
 	}
 	// Six weeks ago the EUR balance was settled: the group page shows the
 	// entries since then, older ones are in the archive.
-	_, entries, err := s.Ausgaben.Load(s.ctx, f.anna, g.ID)
+	_, entries, err := s.Ausgaben.Load(ctx, f.anna, g.ID)
 	if err != nil {
 		return err
 	}
@@ -499,28 +498,28 @@ func (s *seeder) ausgaben(f *family) error {
 			if t.From == f.ben.ID {
 				payer = f.ben
 			}
-			if _, err := s.Ausgaben.SaveEntry(s.ctx, payer, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Payment, Date: cut, Description: "Ausgleich",
+			if _, err := s.Ausgaben.SaveEntry(ctx, payer, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Payment, Date: cut, Description: "Ausgleich",
 				Amount: t.Amount, Currency: t.Currency, PaidBy: t.From, Shares: []ausgaben.Share{{AccountID: t.To, Amount: t.Amount}}}); err != nil {
 				return err
 			}
 		}
 	}
 	at(36 * time.Hour)
-	if _, err := s.Ausgaben.Visit(s.ctx, f.anna, g.ID, true); err != nil {
+	if _, err := s.Ausgaben.Visit(ctx, f.anna, g.ID, true); err != nil {
 		return err
 	}
 	at(3 * time.Hour)
-	return s.benChanges(f, g, cut)
+	return s.benChanges(ctx, f, g, cut)
 }
 
 // benChanges: since Anna's last visit Ben added, changed and deleted entries,
 // raised the electricity and corrected the ski pass (CHF).
-func (s *seeder) benChanges(f *family, g ausgaben.Group, cut string) error {
-	_, entries, err := s.Ausgaben.Load(s.ctx, f.ben, g.ID)
+func (s *seeder) benChanges(ctx context.Context, f *family, g ausgaben.Group, cut string) error {
+	_, entries, err := s.Ausgaben.Load(ctx, f.ben, g.ID)
 	if err != nil {
 		return err
 	}
-	v, err := s.Ausgaben.Open(s.ctx, f.ben, g.ID, ausgaben.GroupQuery{})
+	v, err := s.Ausgaben.Open(ctx, f.ben, g.ID, ausgaben.GroupQuery{})
 	if err != nil {
 		return err
 	}
@@ -537,27 +536,27 @@ func (s *seeder) benChanges(f *family, g ausgaben.Group, cut string) error {
 	if len(open) < 2 || ski.ID == "" {
 		return fmt.Errorf("demo: too few entries to change (%d)", len(open))
 	}
-	if _, err := s.Ausgaben.SaveEntry(s.ctx, f.ben, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(1), Description: "Coop",
+	if _, err := s.Ausgaben.SaveEntry(ctx, f.ben, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(1), Description: "Coop",
 		Category: "groceries", Amount: 84_30, Currency: "EUR", PaidBy: f.ben.ID, Shares: ausgaben.Equal(g, 84_30, f.ben.ID, g.Members)}); err != nil {
 		return err
 	}
 	e := open[0]
 	e.Amount += 9_00
 	e.Shares = ausgaben.Equal(g, e.Amount, e.PaidBy, g.Members)
-	if _, err := s.Ausgaben.SaveEntry(s.ctx, f.ben, e); err != nil {
+	if _, err := s.Ausgaben.SaveEntry(ctx, f.ben, e); err != nil {
 		return err
 	}
-	if err := s.Ausgaben.DeleteEntry(s.ctx, f.ben, g.ID, open[1].ID, open[1].Version); err != nil {
+	if err := s.Ausgaben.DeleteEntry(ctx, f.ben, g.ID, open[1].ID, open[1].Version); err != nil {
 		return err
 	}
 	ski.Amount, ski.Shares = 204_00, []ausgaben.Share{{AccountID: f.anna.ID, Amount: 116_00}, {AccountID: f.ben.ID, Amount: 88_00}}
-	if _, err := s.Ausgaben.SaveEntry(s.ctx, f.ben, ski); err != nil {
+	if _, err := s.Ausgaben.SaveEntry(ctx, f.ben, ski); err != nil {
 		return err
 	}
 	for _, row := range v.Recurrings {
 		if r := row.Recurring; r.Description == "Strom" {
 			r.Amount, r.Shares = 89_00, ausgaben.Equal(g, 89_00, r.PaidBy, g.Members)
-			if _, err := s.Ausgaben.SaveRecurring(s.ctx, f.ben, r); err != nil {
+			if _, err := s.Ausgaben.SaveRecurring(ctx, f.ben, r); err != nil {
 				return err
 			}
 		}

@@ -59,8 +59,7 @@ func (m *Manager) Start(ctx context.Context, w http.ResponseWriter, accountID st
 	if err := m.Repo.Create(ctx, id.Hash(tok), accountID, now, now.Add(TTL)); err != nil {
 		return err
 	}
-	//nolint:gosec // Secure is config-driven (false only for plain-HTTP development)
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // NOSONAR: Secure comes from ALLMEND_SECURE_COOKIE (default true; false only for plain-HTTP development)
 		Name: Cookie, Value: tok, Path: "/", HttpOnly: true, Secure: m.Secure,
 		SameSite: http.SameSiteLaxMode, MaxAge: int(TTL.Seconds()),
 	})
@@ -79,8 +78,7 @@ func (m *Manager) Account(r *http.Request) (string, error) {
 
 // End deletes the request's session and clears the cookie.
 func (m *Manager) End(w http.ResponseWriter, r *http.Request) error {
-	//nolint:gosec // Secure is config-driven (false only for plain-HTTP development)
-	http.SetCookie(w, &http.Cookie{Name: Cookie, Value: "", Path: "/", HttpOnly: true, Secure: m.Secure, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: Cookie, Value: "", Path: "/", HttpOnly: true, Secure: m.Secure, SameSite: http.SameSiteLaxMode, MaxAge: -1}) //nolint:gosec // NOSONAR: Secure comes from ALLMEND_SECURE_COOKIE (default true; false only for plain-HTTP development)
 	c, err := r.Cookie(Cookie)
 	if err != nil || c.Value == "" {
 		return nil

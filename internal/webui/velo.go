@@ -352,7 +352,7 @@ func (s *Server) veloBike(w http.ResponseWriter, r *http.Request, a account.Acco
 func (s *Server) bikeForm(w http.ResponseWriter, r *http.Request, status int, b velo.Bike, errMsg string) {
 	title := "Neues Velo"
 	if b.ID != "" {
-		title = b.Name + " bearbeiten"
+		title = editTitle(b.Name)
 	}
 	s.veloPage(w, r, status, "bike_form", title, errMsg, bikesData{Bike: b, Base: s.BaseCurrency})
 }
@@ -396,7 +396,7 @@ func (s *Server) veloBikeSave(w http.ResponseWriter, r *http.Request, a account.
 	case err != nil:
 		s.veloErr(w, r, err)
 	default:
-		s.redirect(w, r, "/velo/velos/"+saved.ID, "Velo gespeichert.")
+		s.redirect(w, r, pathBike+saved.ID, "Velo gespeichert.")
 	}
 }
 
@@ -408,7 +408,7 @@ func (s *Server) veloBikeDelete(w http.ResponseWriter, r *http.Request, a accoun
 	id := r.PathValue("id")
 	err := s.Velo.DeleteBike(r.Context(), a, id)
 	if errors.Is(err, velo.ErrInUse) {
-		s.redirect(w, r, "/velo/velos/"+id, "Velos mit Touren oder Reparaturen lassen sich nicht löschen.")
+		s.redirect(w, r, pathBike+id, "Velos mit Touren oder Reparaturen lassen sich nicht löschen.")
 		return
 	}
 	if err != nil {
@@ -471,7 +471,7 @@ func (s *Server) veloRepairSave(w http.ResponseWriter, r *http.Request, a accoun
 	case err != nil:
 		s.veloErr(w, r, err)
 	default:
-		s.redirect(w, r, "/velo/velos/"+saved.BikeID, "Reparatur gespeichert.")
+		s.redirect(w, r, pathBike+saved.BikeID, "Reparatur gespeichert.")
 	}
 }
 
@@ -489,7 +489,7 @@ func (s *Server) veloRepairDelete(w http.ResponseWriter, r *http.Request, a acco
 		s.veloErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/velo/velos/"+x.BikeID, "Reparatur gelöscht.")
+	s.redirect(w, r, pathBike+x.BikeID, "Reparatur gelöscht.")
 }
 
 // ── year comment, monthly goal ────────────────────────

@@ -127,7 +127,7 @@ func (s *Server) schiffeChallenge(w http.ResponseWriter, r *http.Request, a acco
 		return
 	}
 	s.hub.publish(g.ID, g.Version)
-	s.redirect(w, r, "/schiffe/"+g.ID, "Spiel angelegt. Stell deine Flotte auf.")
+	s.redirect(w, r, pathGame+g.ID, "Spiel angelegt. Stell deine Flotte auf.")
 }
 
 // ── board view ────────────────────────────────────────
@@ -418,7 +418,7 @@ func (s *Server) schiffePlace(w http.ResponseWriter, r *http.Request, a account.
 		return
 	}
 	s.hub.publish(id, g.Version)
-	s.redirect(w, r, "/schiffe/"+id, "Flotte aufgestellt.")
+	s.redirect(w, r, pathGame+id, "Flotte aufgestellt.")
 }
 
 func (s *Server) schiffeFire(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -473,7 +473,7 @@ func (s *Server) schiffeFire(w http.ResponseWriter, r *http.Request, a account.A
 	case g.Status == schiffe.Finished:
 		msg += " – das war dein letztes Schiff, verloren."
 	}
-	s.redirect(w, r, "/schiffe/"+id, msg)
+	s.redirect(w, r, pathGame+id, msg)
 }
 
 // schiffeEvents streams "update" events with the new game version.

@@ -245,10 +245,10 @@ func (s *Server) agHintOf(a account.Account, v ausgaben.GroupView, names map[str
 	}
 	slices.Sort(curs)
 	for _, c := range curs {
-		h.Elsewhere = append(h.Elsewhere, agLink{plural(v.Elsewhere.Currencies[c], "Änderung", "Änderungen") + " in " + c, "/ausgaben/" + g.ID + "?waehrung=" + c})
+		h.Elsewhere = append(h.Elsewhere, agLink{plural(v.Elsewhere.Currencies[c], "Änderung", "Änderungen") + " in " + c, pathAusgaben + g.ID + "?waehrung=" + c})
 	}
 	if archived := v.Elsewhere.Archived; archived > 0 {
-		href := "/ausgaben/" + g.ID + "/archiv"
+		href := pathAusgaben + g.ID + "/archiv"
 		if cur != "" {
 			href += "?waehrung=" + cur
 		}

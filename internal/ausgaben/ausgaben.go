@@ -34,6 +34,9 @@ type Group struct {
 	UpdatedAt time.Time
 }
 
+// msgPaidByOutsider: the payer is not a member of the group.
+const msgPaidByOutsider = "Bezahlt hat niemand aus der Gruppe"
+
 // IsMember reports whether account id belongs to g.
 func (g Group) IsMember(id string) bool { return slices.Contains(g.Members, id) }
 
@@ -203,12 +206,12 @@ func CheckEntry(g Group, e Entry) error {
 			p.add(len(e.Shares) != 0, "Ohne Zahlende keine Anteile")
 			break
 		}
-		p.add(!g.IsMember(e.PaidBy), "Bezahlt hat niemand aus der Gruppe")
+		p.add(!g.IsMember(e.PaidBy), msgPaidByOutsider)
 		p.add(len(e.Shares) == 0, "Für wen? Mindestens eine Person wählen")
 		checkShares(&p, g, e.Amount, e.Shares)
 	case Payment:
 		p.add(e.Category != "", "Zahlungen haben keine Kategorie")
-		p.add(!g.IsMember(e.PaidBy), "Bezahlt hat niemand aus der Gruppe")
+		p.add(!g.IsMember(e.PaidBy), msgPaidByOutsider)
 		p.add(len(e.Shares) != 1 || e.Shares[0].AccountID == e.PaidBy, "Eine Zahlung geht an genau eine andere Person")
 		checkShares(&p, g, e.Amount, e.Shares)
 	default:
@@ -224,7 +227,7 @@ func CheckRecurring(g Group, r Recurring) error {
 	p.add(r.Description == "", "Beschreibung fehlt")
 	checkCommon(&p, r.Description, r.Amount, r.Currency)
 	checkCategory(&p, r.Category)
-	p.add(!g.IsMember(r.PaidBy), "Bezahlt hat niemand aus der Gruppe")
+	p.add(!g.IsMember(r.PaidBy), msgPaidByOutsider)
 	p.add(len(r.Shares) == 0, "Für wen? Mindestens eine Person wählen")
 	checkShares(&p, g, r.Amount, r.Shares)
 	p.add(r.Day < 1 || r.Day > 31, "Tag im Monat muss zwischen 1 und 31 liegen")

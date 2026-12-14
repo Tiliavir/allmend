@@ -176,14 +176,14 @@ func (s *Service) ImportTimeline(ctx context.Context, a account.Account, fileNam
 			}
 			seen[k] = struct{}{}
 			imp.Points++
-			return sink.Point(p)
+			return sink.Point(ctx, p)
 		}, func(st Stay) error {
 			if has && !st.Start.After(mark) {
 				imp.Skipped++
 				return nil
 			}
 			imp.Stays++
-			return sink.Stay(st)
+			return sink.Stay(ctx, st)
 		})
 		res.First = first
 		if IsInputError(err) {

@@ -90,7 +90,7 @@ func (s *Server) agStats(w http.ResponseWriter, r *http.Request, a account.Accou
 		s.status(w, r, http.StatusNotFound)
 		return
 	}
-	base := "/ausgaben/" + g.ID + "/statistik"
+	base := pathAusgaben + g.ID + "/statistik"
 	link := func(k, val string) string {
 		p := url.Values{"waehrung": {cur}, "jahr": {year}, "sicht": {view}, "bereich": {main}}
 		p.Set(k, val)
