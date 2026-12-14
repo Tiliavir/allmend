@@ -15,11 +15,16 @@ import (
 	"github.com/tiliavir/allmend/internal/id"
 )
 
-// Service implements the Orte use cases.
+// Service implements the Orte use cases. Data scope "privat, lesbar" for
+// Reisen: others with access read an owner's trips (account.Readable).
+// Verlauf and Karte are the owner's only; only the owner writes.
 type Service struct {
-	Repo Repository
-	Now  func() time.Time
-	Loc  *time.Location // Europe/Zurich: dates without a zone
+	Repo     Repository
+	Accounts interface {
+		Get(ctx context.Context, id string) (account.Account, error)
+	}
+	Now func() time.Time
+	Loc *time.Location // Europe/Zurich: dates without a zone
 }
 
 func (s *Service) now() time.Time {
@@ -37,6 +42,37 @@ func (s *Service) loc() *time.Location {
 }
 
 // ── trips ─────────────────────────────────────────────
+
+// readable returns ErrNotFound unless viewer may read owner's trips.
+func (s *Service) readable(ctx context.Context, viewer account.Account, ownerID string) error {
+	o, err := s.Accounts.Get(ctx, ownerID)
+	if errors.Is(err, account.ErrNotFound) || (err == nil && !account.Readable(account.Orte, viewer, o)) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// Trips lists the trips of owner that viewer may read: newest range first,
+// trips without a range last.
+func (s *Service) Trips(ctx context.Context, viewer account.Account, ownerID string) ([]List, error) {
+	if err := s.readable(ctx, viewer, ownerID); err != nil {
+		return nil, err
+	}
+	return s.Repo.Lists(ctx, ownerID)
+}
+
+// Trip loads one trip of owner that viewer may read, with its places and track.
+func (s *Service) Trip(ctx context.Context, viewer account.Account, ownerID, id string) (List, []Place, []TrackPoint, error) {
+	if err := s.readable(ctx, viewer, ownerID); err != nil {
+		return List{}, nil, nil, err
+	}
+	l, ps, err := s.Repo.List(ctx, ownerID, id)
+	if err != nil {
+		return l, nil, nil, err
+	}
+	track, err := s.Repo.Track(ctx, ownerID, l.ID)
+	return l, ps, track, err
+}
 
 // TripForm holds what the import form may set; empty fields come from the file.
 type TripForm struct {

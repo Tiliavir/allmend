@@ -116,20 +116,12 @@ func (s *Server) orteOwner(w http.ResponseWriter, r *http.Request, a account.Acc
 	if owner == "" {
 		owner = a.ID
 	}
-	all, err := s.Accounts.Repo.List(r.Context())
+	people, name, err := s.readers(r, a, account.Orte, owner)
 	if err != nil {
 		s.fail(w, r, err)
 		return orteData{}, false
 	}
-	d := orteData{Tab: "trips", PersonID: owner, Own: owner == a.ID}
-	for _, c := range all {
-		if c.ID == a.ID || (c.Can(account.Orte) && c.Status != account.Disabled) {
-			d.People = append(d.People, awPerson{c.ID, c.DisplayName(), c.ID == owner})
-			if c.ID == owner {
-				d.Person = c.DisplayName()
-			}
-		}
-	}
+	d := orteData{Tab: "trips", PersonID: owner, Own: owner == a.ID, People: people, Person: name}
 	if d.Person == "" {
 		s.status(w, r, http.StatusNotFound)
 		return d, false
@@ -144,13 +136,13 @@ func (s *Server) orteTrips(w http.ResponseWriter, r *http.Request, a account.Acc
 	if !ok {
 		return
 	}
-	s.renderTrips(w, r, http.StatusOK, d, "")
+	s.renderTrips(w, r, a, http.StatusOK, d, "")
 }
 
-func (s *Server) renderTrips(w http.ResponseWriter, r *http.Request, status int, d orteData, errMsg string) {
+func (s *Server) renderTrips(w http.ResponseWriter, r *http.Request, a account.Account, status int, d orteData, errMsg string) {
 	var err error
-	if d.Lists, err = s.Places.Repo.Lists(r.Context(), d.PersonID); err != nil {
-		s.fail(w, r, err)
+	if d.Lists, err = s.Places.Trips(r.Context(), a, d.PersonID); err != nil {
+		s.orteErr(w, r, err)
 		return
 	}
 	s.ortePage(w, r, status, "lists", "Orte", errMsg, d)
@@ -162,21 +154,21 @@ func (s *Server) orteTripImport(w http.ResponseWriter, r *http.Request, a accoun
 	f, hdr, err := r.FormFile("datei")
 	d.Form = places.TripForm{Name: r.PostFormValue("name"), Description: normText(r.PostFormValue("beschreibung")), DateFrom: r.PostFormValue("von"), DateTo: r.PostFormValue("bis")}
 	if err != nil {
-		s.renderTrips(w, r, http.StatusUnprocessableEntity, d, "Keine Datei erhalten (höchstens 64 MB).")
+		s.renderTrips(w, r, a, http.StatusUnprocessableEntity, d, "Keine Datei erhalten (höchstens 64 MB).")
 		return
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(f)
 	if err != nil {
-		s.renderTrips(w, r, http.StatusUnprocessableEntity, d, "Datei unvollständig (höchstens 64 MB).")
+		s.renderTrips(w, r, a, http.StatusUnprocessableEntity, d, "Datei unvollständig (höchstens 64 MB).")
 		return
 	}
 	l, err := s.Places.ImportTrip(r.Context(), a, hdr.Filename, data, d.Form)
 	switch p := placeProblems(err); {
 	case p != "":
-		s.renderTrips(w, r, http.StatusUnprocessableEntity, d, "Nichts gespeichert. "+p)
+		s.renderTrips(w, r, a, http.StatusUnprocessableEntity, d, "Nichts gespeichert. "+p)
 	case errors.Is(err, places.ErrDuplicate):
-		s.renderTrips(w, r, http.StatusConflict, d, "Diese Datei ist schon als Reise importiert.")
+		s.renderTrips(w, r, a, http.StatusConflict, d, "Diese Datei ist schon als Reise importiert.")
 	case err != nil:
 		s.fail(w, r, err)
 	default:
@@ -189,14 +181,9 @@ func (s *Server) orteTrip(w http.ResponseWriter, r *http.Request, a account.Acco
 	if !ok {
 		return
 	}
-	l, ps, err := s.Places.Repo.List(r.Context(), d.PersonID, r.PathValue("id"))
+	l, ps, track, err := s.Places.Trip(r.Context(), a, d.PersonID, r.PathValue("id"))
 	if err != nil {
 		s.orteErr(w, r, err)
-		return
-	}
-	track, err := s.Places.Repo.Track(r.Context(), d.PersonID, l.ID)
-	if err != nil {
-		s.fail(w, r, err)
 		return
 	}
 	d.List, d.Places = l, ps

@@ -231,6 +231,16 @@ func (s *Service) Delete(ctx context.Context, actor Account, accountID string) e
 	return s.Repo.Delete(ctx, accountID)
 }
 
+// Readable lists the accounts whose data in module m viewer may read,
+// viewer included (see Readable).
+func (s *Service) Readable(ctx context.Context, viewer Account, m Module) ([]Account, error) {
+	all, err := s.Repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(o Account) bool { return !Readable(m, viewer, o) }), nil
+}
+
 // SetTheme stores the account's own colour scheme.
 func (s *Service) SetTheme(ctx context.Context, a Account, t Theme) (Account, error) {
 	if !slices.Contains(Themes, t) {

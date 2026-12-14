@@ -97,7 +97,7 @@ func TestPlacesTripsAndHistory(t *testing.T) {
 		}
 	}
 	zurich, _ := time.LoadLocation("Europe/Zurich")
-	svc := &places.Service{Repo: s.Places(), Now: func() time.Time { return now }, Loc: zurich}
+	svc := &places.Service{Repo: s.Places(), Accounts: s.Accounts(), Now: func() time.Time { return now }, Loc: zurich}
 	anna := account.Account{ID: "anna"}
 
 	kml := `<kml><Document><name>See</name><TimeSpan><begin>2025-09-20</begin><end>2025-09-22</end></TimeSpan>
