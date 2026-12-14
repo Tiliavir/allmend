@@ -4,6 +4,14 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 versions: [Semantic Versioning](https://semver.org/). Releasing is described in
 [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## [0.17.1] - 2026-12-14
+
+### Changed
+
+- Internal only, the app behaves as before: functions split to stay below
+  cognitive complexity 15, now also checked by `make lint` and CI (gocognit
+  for Go, Biome for JS); the last open Sonar finding fixed.
+
 ## [0.17.0] - 2026-12-14
 
 ### Added
