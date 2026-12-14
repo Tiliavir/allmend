@@ -16,6 +16,11 @@ const timeFmt = new Intl.DateTimeFormat("de-CH", {
   minute: "2-digit",
 });
 
+function fail(e) {
+  status.hidden = false;
+  status.textContent = `Fehler: ${e.message}`;
+}
+
 function stateText(e) {
   if (e.foreign) return "Mit einem anderen Konto erfasst – wird mit diesem Konto nicht übertragen.";
   if (e.state === "abgelehnt")
@@ -38,7 +43,7 @@ function render(s) {
       open.href = `/offline/eintrag/${e.id}`;
     }
     li.querySelector("[data-discard]").addEventListener("click", () => {
-      ask({ type: "discard", id: e.id }).then(render);
+      ask({ type: "discard", id: e.id }).then(render, fail);
     });
     list.append(li);
   }
@@ -56,8 +61,9 @@ if (!navigator.serviceWorker) {
   status.textContent = "Dieser Browser unterstützt keinen Offline-Betrieb.";
 } else {
   navigator.serviceWorker.addEventListener("message", (e) => render(e.data));
-  ask({ type: "replay" }).then(render, (e) => {
-    status.hidden = false;
-    status.textContent = `Fehler: ${e.message}`;
-  });
+  try {
+    render(await ask({ type: "replay" }));
+  } catch (e) {
+    fail(e);
+  }
 }

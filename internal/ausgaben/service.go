@@ -272,9 +272,22 @@ func (s *Service) News(ctx context.Context, a account.Account, groupID string, s
 	if err != nil {
 		return n, err
 	}
-	var eids, rids []string
+	eids, rids := changedIDs(refs, a.ID, seen)
+	if n.Entries, err = s.entryNews(ctx, a, groupID, eids, seen); err != nil {
+		return n, err
+	}
+	if n.Recurrings, err = s.recurringNews(ctx, a, groupID, rids, seen); err != nil {
+		return n, err
+	}
+	slices.SortStableFunc(n.Entries, func(x, y EntryNews) int { return y.At.Compare(x.At) })
+	slices.SortStableFunc(n.Recurrings, func(x, y RecurringNews) int { return y.At.Compare(x.At) })
+	return n, nil
+}
+
+// changedIDs are the entries and recurring expenses others changed after seen.
+func changedIDs(refs []ChangeRef, me string, seen time.Time) (eids, rids []string) {
 	for _, c := range refs {
-		if !c.At.After(seen) || c.By == a.ID {
+		if !c.At.After(seen) || c.By == me {
 			continue
 		}
 		if c.Recurring && !slices.Contains(rids, c.ID) {
@@ -283,31 +296,41 @@ func (s *Service) News(ctx context.Context, a account.Account, groupID string, s
 			eids = append(eids, c.ID)
 		}
 	}
-	if len(eids) > 0 {
-		vs, err := s.Repo.EntryVersions(ctx, a.ID, groupID, eids)
-		if err != nil {
-			return n, err
-		}
-		for _, one := range splitBy(vs, func(v EntryVersion) string { return v.ID }) {
-			if x, ok := NewsOfEntry(one, a.ID, seen); ok {
-				n.Entries = append(n.Entries, x)
-			}
+	return eids, rids
+}
+
+func (s *Service) entryNews(ctx context.Context, a account.Account, groupID string, ids []string, seen time.Time) ([]EntryNews, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	vs, err := s.Repo.EntryVersions(ctx, a.ID, groupID, ids)
+	if err != nil {
+		return nil, err
+	}
+	var out []EntryNews
+	for _, one := range splitBy(vs, func(v EntryVersion) string { return v.ID }) {
+		if x, ok := NewsOfEntry(one, a.ID, seen); ok {
+			out = append(out, x)
 		}
 	}
-	if len(rids) > 0 {
-		vs, err := s.Repo.RecurringVersions(ctx, a.ID, groupID, rids)
-		if err != nil {
-			return n, err
-		}
-		for _, one := range splitBy(vs, func(v RecurringVersion) string { return v.ID }) {
-			if x, ok := NewsOfRecurring(one, a.ID, seen); ok {
-				n.Recurrings = append(n.Recurrings, x)
-			}
+	return out, nil
+}
+
+func (s *Service) recurringNews(ctx context.Context, a account.Account, groupID string, ids []string, seen time.Time) ([]RecurringNews, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	vs, err := s.Repo.RecurringVersions(ctx, a.ID, groupID, ids)
+	if err != nil {
+		return nil, err
+	}
+	var out []RecurringNews
+	for _, one := range splitBy(vs, func(v RecurringVersion) string { return v.ID }) {
+		if x, ok := NewsOfRecurring(one, a.ID, seen); ok {
+			out = append(out, x)
 		}
 	}
-	slices.SortStableFunc(n.Entries, func(x, y EntryNews) int { return y.At.Compare(x.At) })
-	slices.SortStableFunc(n.Recurrings, func(x, y RecurringNews) int { return y.At.Compare(x.At) })
-	return n, nil
+	return out, nil
 }
 
 // splitBy cuts xs (sorted by key) into runs of the same key.

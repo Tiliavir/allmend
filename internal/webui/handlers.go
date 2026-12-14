@@ -102,7 +102,7 @@ func (s *Server) loginLocal(w http.ResponseWriter, r *http.Request) {
 	slog.Info("login", "method", "local", "account", a.ID)
 	to := "/"
 	if a.PasswordMustChange {
-		to = "/konto"
+		to = pathKonto
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
@@ -199,7 +199,7 @@ func (s *Server) changeTheme(w http.ResponseWriter, r *http.Request, a account.A
 		s.fail(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/konto", "Darstellung gespeichert.")
+	s.redirect(w, r, pathKonto, "Darstellung gespeichert.")
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -214,7 +214,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, a accoun
 		s.fail(w, r, err)
 		return
 	default:
-		s.redirect(w, r, "/konto", "Passwort gespeichert.")
+		s.redirect(w, r, pathKonto, "Passwort gespeichert.")
 		return
 	}
 	s.render(w, r, http.StatusUnprocessableEntity, "konto", Page{Title: "Konto", Error: msg, Data: newKontoData()})
@@ -452,7 +452,7 @@ func (s *Server) adminLinkCreate(w http.ResponseWriter, r *http.Request, _ accou
 		s.fail(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/verwaltung/links", l.Name+" hinzugefügt.")
+	s.redirect(w, r, pathAdminLinks, l.Name+" hinzugefügt.")
 }
 
 func (s *Server) adminLink(w http.ResponseWriter, r *http.Request, _ account.Account) {
@@ -484,7 +484,7 @@ func (s *Server) adminLinkSave(w http.ResponseWriter, r *http.Request, _ account
 		s.fail(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/verwaltung/links", l.Name+" gespeichert.")
+	s.redirect(w, r, pathAdminLinks, l.Name+" gespeichert.")
 }
 
 func (s *Server) adminLinkMove(delta int) func(http.ResponseWriter, *http.Request, account.Account) {
@@ -498,7 +498,7 @@ func (s *Server) adminLinkMove(delta int) func(http.ResponseWriter, *http.Reques
 			s.fail(w, r, err)
 			return
 		}
-		s.redirect(w, r, "/verwaltung/links", "")
+		s.redirect(w, r, pathAdminLinks, "")
 	}
 }
 
@@ -516,5 +516,5 @@ func (s *Server) adminLinkDelete(w http.ResponseWriter, r *http.Request, _ accou
 		s.fail(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/verwaltung/links", "Link gelöscht.")
+	s.redirect(w, r, pathAdminLinks, "Link gelöscht.")
 }

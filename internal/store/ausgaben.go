@@ -150,7 +150,7 @@ func (r *Ausgaben) UpdateGroup(ctx context.Context, member, groupID, name string
 		return fmt.Errorf("store.Ausgaben.UpdateGroup: %w", err)
 	}
 	for _, m := range add {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO expense_members (group_id, account_id, position)
+		if _, err := exec(ctx, tx, `INSERT INTO expense_members (group_id, account_id, position)
 SELECT ?, ?, COALESCE(MAX(position), -1) + 1 FROM expense_members WHERE group_id = ?`, groupID, m, groupID); err != nil {
 			return fmt.Errorf("store.Ausgaben.UpdateGroup member: %w", err)
 		}
@@ -175,7 +175,7 @@ func (r *Ausgaben) entries(ctx context.Context, member, groupID, entryID string)
 	if err := r.member(ctx, r.s.db, member, groupID); err != nil {
 		return nil, err
 	}
-	rows, err := r.s.db.QueryContext(ctx, entriesSQL, groupID, groupID, member, entryID, entryID)
+	rows, err := query(ctx, r.s.db, entriesSQL, groupID, groupID, member, entryID, entryID)
 	if err != nil {
 		return nil, fmt.Errorf("store.Ausgaben entries: %w", err)
 	}
@@ -418,16 +418,16 @@ func (r *Ausgaben) DeleteEntry(ctx context.Context, member, groupID, entryID str
 		return err
 	}
 	// The deleted version is the last state, as deleted by member.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO expense_changes (entry_id, version, group_id, action, account_id, at, kind, date, description, category, amount, currency, paid_by, recurring_id)
+	if _, err := exec(ctx, tx, `INSERT INTO expense_changes (entry_id, version, group_id, action, account_id, at, kind, date, description, category, amount, currency, paid_by, recurring_id)
 SELECT id, version + 1, group_id, 'delete', ?, ?, kind, date, description, category, amount, currency, paid_by, recurring_id FROM expense_entries WHERE id = ? AND group_id = ?`,
 		member, fmtTime(at), entryID, groupID); err != nil {
 		return fmt.Errorf("store.Ausgaben.DeleteEntry record: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO expense_change_shares (entry_id, version, group_id, account_id, amount)
+	if _, err := exec(ctx, tx, `INSERT INTO expense_change_shares (entry_id, version, group_id, account_id, amount)
 SELECT entry_id, ? + 1, group_id, account_id, amount FROM expense_shares WHERE entry_id = ?`, want, entryID); err != nil {
 		return fmt.Errorf("store.Ausgaben.DeleteEntry record shares: %w", err)
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE expense_entries SET deleted_at=?, deleted_by=?, version=version+1 WHERE id=? AND group_id=? AND version=? AND deleted_at IS NULL`,
+	res, err := exec(ctx, tx, `UPDATE expense_entries SET deleted_at=?, deleted_by=?, version=version+1 WHERE id=? AND group_id=? AND version=? AND deleted_at IS NULL`,
 		fmtTime(at), member, entryID, groupID, want)
 	if err != nil {
 		return fmt.Errorf("store.Ausgaben.DeleteEntry: %w", err)
@@ -450,45 +450,52 @@ FROM expense_recurring WHERE group_id = ? AND (? = '' OR id = ?) ORDER BY next_d
 	if err != nil {
 		return nil, fmt.Errorf("store.Ausgaben recurrings: %w", err)
 	}
+	out, err := scanRecurrings(rows)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Shares, err = r.recurringShares(ctx, out[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func scanRecurrings(rows *sql.Rows) ([]ausgaben.Recurring, error) {
+	defer func() { _ = rows.Close() }()
 	var out []ausgaben.Recurring
 	for rows.Next() {
 		var x ausgaben.Recurring
 		var c, u string
 		if err := rows.Scan(&x.ID, &x.GroupID, &x.Description, &x.Category, &x.Amount, &x.Currency, &x.PaidBy, &x.Day, &x.Next, &x.Version, &x.CreatedBy, &c, &u); err != nil {
-			_ = rows.Close()
 			return nil, err
 		}
-		if x.CreatedAt, err = parseTime(c); err == nil {
-			x.UpdatedAt, err = parseTime(u)
-		}
-		if err != nil {
-			_ = rows.Close()
+		if err := times(&x.CreatedAt, &x.UpdatedAt, c, u); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// recurringShares are the shares of a recurring expense in member order.
+func (r *Ausgaben) recurringShares(ctx context.Context, id string) ([]ausgaben.Share, error) {
+	sh, err := r.s.db.QueryContext(ctx, `SELECT s.account_id, s.amount FROM expense_recurring_shares s
+JOIN expense_members m ON m.group_id = s.group_id AND m.account_id = s.account_id WHERE s.recurring_id = ? ORDER BY m.position`, id)
+	if err != nil {
+		return nil, fmt.Errorf("store.Ausgaben recurring shares: %w", err)
 	}
-	for i := range out {
-		sh, err := r.s.db.QueryContext(ctx, `SELECT s.account_id, s.amount FROM expense_recurring_shares s
-JOIN expense_members m ON m.group_id = s.group_id AND m.account_id = s.account_id WHERE s.recurring_id = ? ORDER BY m.position`, out[i].ID)
-		if err != nil {
-			return nil, fmt.Errorf("store.Ausgaben recurring shares: %w", err)
-		}
-		for sh.Next() {
-			var s ausgaben.Share
-			if err := sh.Scan(&s.AccountID, &s.Amount); err != nil {
-				_ = sh.Close()
-				return nil, err
-			}
-			out[i].Shares = append(out[i].Shares, s)
-		}
-		if err := sh.Close(); err != nil {
+	defer func() { _ = sh.Close() }()
+	var out []ausgaben.Share
+	for sh.Next() {
+		var s ausgaben.Share
+		if err := sh.Scan(&s.AccountID, &s.Amount); err != nil {
 			return nil, err
 		}
+		out = append(out, s)
 	}
-	return out, nil
+	return out, errors.Join(sh.Err(), sh.Close())
 }
 
 // Recurrings lists a group's recurring expenses by next date.
@@ -585,12 +592,12 @@ func (r *Ausgaben) DeleteRecurring(ctx context.Context, member, groupID, id stri
 		return err
 	}
 	// The ended version is the last state, as ended by member.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO expense_recurring_changes (recurring_id, version, group_id, action, account_id, at, description, category, amount, currency, paid_by, day, next_date)
+	if _, err := exec(ctx, tx, `INSERT INTO expense_recurring_changes (recurring_id, version, group_id, action, account_id, at, description, category, amount, currency, paid_by, day, next_date)
 SELECT id, version + 1, group_id, 'delete', ?, ?, description, category, amount, currency, paid_by, day, next_date FROM expense_recurring WHERE id = ? AND group_id = ?`,
 		member, fmtTime(at), id, groupID); err != nil {
 		return fmt.Errorf("store.Ausgaben.DeleteRecurring record: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO expense_recurring_change_shares (recurring_id, version, group_id, account_id, amount)
+	if _, err := exec(ctx, tx, `INSERT INTO expense_recurring_change_shares (recurring_id, version, group_id, account_id, amount)
 SELECT recurring_id, ? + 1, group_id, account_id, amount FROM expense_recurring_shares WHERE recurring_id = ?`, want, id); err != nil {
 		return fmt.Errorf("store.Ausgaben.DeleteRecurring record shares: %w", err)
 	}

@@ -193,26 +193,27 @@ type agLink struct{ Text, Href string }
 
 // agHintOf sums up the news of the group page v.
 func (s *Server) agHintOf(a account.Account, v ausgaben.GroupView, names map[string]string) *agHint {
-	n, g, cur := v.News, v.Group, v.Currency
+	n := v.News
 	if n.Len() == 0 {
 		return nil
 	}
-	h := &agHint{Since: s.agWhen(n.Since)}
-	count := map[ausgaben.Mark]int{}
-	var by []string
-	for _, x := range n.Entries {
-		count[x.Mark]++
-		for _, b := range x.By {
-			by = appendUnique(by, b)
-		}
+	h := &agHint{Since: s.agWhen(n.Since), Summary: agNewsSummary(n), By: agNewsBy(n, names)}
+	for c, amount := range n.Effect(a.ID) {
+		h.Effects = append(h.Effects, agEffect{c, amount})
 	}
-	for _, x := range n.Recurrings {
-		for _, b := range x.By {
-			by = appendUnique(by, b)
-		}
-	}
+	slices.SortFunc(h.Effects, func(x, y agEffect) int { return strings.Compare(x.Currency, y.Currency) })
+	h.Elsewhere = agElsewhere(v)
+	return h
+}
+
+// agNewsSummary counts the changed entries by kind and the recurring expenses.
+func agNewsSummary(n ausgaben.News) string {
 	var parts []string
 	if len(n.Entries) > 0 {
+		count := map[ausgaben.Mark]int{}
+		for _, x := range n.Entries {
+			count[x.Mark]++
+		}
 		var kinds []string
 		for _, m := range []ausgaben.Mark{ausgaben.New, ausgaben.Changed, ausgaben.Deleted} {
 			if count[m] > 0 {
@@ -224,8 +225,23 @@ func (s *Server) agHintOf(a account.Account, v ausgaben.GroupView, names map[str
 	if len(n.Recurrings) > 0 {
 		parts = append(parts, plural(len(n.Recurrings), "wiederkehrende Ausgabe", "wiederkehrende Ausgaben"))
 	}
-	h.Summary = strings.Join(parts, " und ")
-	var who []string
+	return strings.Join(parts, " und ")
+}
+
+// agNewsBy names who made the changes, in order; "" is a booking.
+func agNewsBy(n ausgaben.News, names map[string]string) string {
+	var by []string
+	for _, x := range n.Entries {
+		for _, b := range x.By {
+			by = appendUnique(by, b)
+		}
+	}
+	for _, x := range n.Recurrings {
+		for _, b := range x.By {
+			by = appendUnique(by, b)
+		}
+	}
+	who := make([]string, 0, len(by))
 	for _, b := range by {
 		if b == "" {
 			who = append(who, "automatisch gebucht")
@@ -233,28 +249,30 @@ func (s *Server) agHintOf(a account.Account, v ausgaben.GroupView, names map[str
 			who = append(who, names[b])
 		}
 	}
-	h.By = strings.Join(who, ", ")
-	eff := n.Effect(a.ID)
-	for c, v := range eff {
-		h.Effects = append(h.Effects, agEffect{c, v})
-	}
-	slices.SortFunc(h.Effects, func(x, y agEffect) int { return strings.Compare(x.Currency, y.Currency) })
+	return strings.Join(who, ", ")
+}
+
+// agElsewhere links the changes the page does not list: in other
+// currencies and in the archive.
+func agElsewhere(v ausgaben.GroupView) []agLink {
+	var out []agLink
+	g, cur := v.Group, v.Currency
 	curs := make([]string, 0, len(v.Elsewhere.Currencies))
 	for c := range v.Elsewhere.Currencies {
 		curs = append(curs, c)
 	}
 	slices.Sort(curs)
 	for _, c := range curs {
-		h.Elsewhere = append(h.Elsewhere, agLink{plural(v.Elsewhere.Currencies[c], "Änderung", "Änderungen") + " in " + c, "/ausgaben/" + g.ID + "?waehrung=" + c})
+		out = append(out, agLink{plural(v.Elsewhere.Currencies[c], "Änderung", "Änderungen") + " in " + c, pathAusgaben + g.ID + "?waehrung=" + c})
 	}
 	if archived := v.Elsewhere.Archived; archived > 0 {
-		href := "/ausgaben/" + g.ID + "/archiv"
+		href := pathAusgaben + g.ID + "/archiv"
 		if cur != "" {
 			href += "?waehrung=" + cur
 		}
-		h.Elsewhere = append(h.Elsewhere, agLink{strconv.Itoa(archived) + " im Archiv", href})
+		out = append(out, agLink{strconv.Itoa(archived) + " im Archiv", href})
 	}
-	return h
+	return out
 }
 
 func plural(n int, one, many string) string {

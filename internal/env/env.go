@@ -60,20 +60,7 @@ const maxAppName = 30
 
 // Load reads the configuration from environ (os.Environ() format).
 func Load(environ []string) (Config, error) {
-	vars := map[string]string{}
-	var errs []error
-	for _, kv := range environ {
-		k, v, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(k, "ALLMEND_") {
-			continue
-		}
-		if !known[k] {
-			errs = append(errs, fmt.Errorf("unknown variable %s", k))
-			continue
-		}
-		vars[k] = v
-	}
-
+	vars, errs := allmendVars(environ)
 	c := Config{
 		Addr:               or(vars["ALLMEND_ADDR"], ":8080"),
 		DataDir:            or(vars["ALLMEND_DATA_DIR"], "data"),
@@ -94,7 +81,6 @@ func Load(environ []string) (Config, error) {
 	if len(c.BaseCurrency) != 3 || strings.ToUpper(c.BaseCurrency) != c.BaseCurrency {
 		errs = append(errs, errors.New("ALLMEND_BASE_CURRENCY must be an upper-case ISO 4217 code"))
 	}
-
 	if v, ok := vars["ALLMEND_SECURE_COOKIE"]; ok {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -102,25 +88,64 @@ func Load(environ []string) (Config, error) {
 		}
 		c.SecureCookie = b
 	}
-
-	if c.AdminEmail == "" {
-		errs = append(errs, errors.New("ALLMEND_ADMIN_EMAIL is required"))
-	} else if a, err := mail.ParseAddress(c.AdminEmail); err != nil || a.Address != c.AdminEmail {
-		errs = append(errs, errors.New("ALLMEND_ADMIN_EMAIL is not a plain e-mail address"))
+	if err := validAdminEmail(c.AdminEmail); err != nil {
+		errs = append(errs, err)
 	}
+	var err error
+	if c.BaseURL, err = baseURL(or(vars["ALLMEND_BASE_URL"], "http://localhost:8080")); err != nil {
+		errs = append(errs, err)
+	}
+	errs = append(errs, c.loginErrors()...)
+	if len(errs) > 0 {
+		return Config{}, fmt.Errorf("env.Load: %w", errors.Join(errs...))
+	}
+	return c, nil
+}
 
-	raw := or(vars["ALLMEND_BASE_URL"], "http://localhost:8080")
+// allmendVars collects the ALLMEND_ variables of environ; unknown ones are errors.
+func allmendVars(environ []string) (map[string]string, []error) {
+	vars := map[string]string{}
+	var errs []error
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(k, "ALLMEND_") {
+			continue
+		}
+		if !known[k] {
+			errs = append(errs, fmt.Errorf("unknown variable %s", k))
+			continue
+		}
+		vars[k] = v
+	}
+	return vars, errs
+}
+
+func validAdminEmail(e string) error {
+	if e == "" {
+		return errors.New("ALLMEND_ADMIN_EMAIL is required")
+	}
+	if a, err := mail.ParseAddress(e); err != nil || a.Address != e {
+		return errors.New("ALLMEND_ADMIN_EMAIL is not a plain e-mail address")
+	}
+	return nil
+}
+
+// baseURL reads ALLMEND_BASE_URL: scheme://host[:port] without path.
+func baseURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil:
-		errs = append(errs, fmt.Errorf("ALLMEND_BASE_URL: %w", err))
+		return nil, fmt.Errorf("ALLMEND_BASE_URL: %w", err)
 	case u.Scheme != "https" && u.Scheme != "http", u.Host == "", u.Path != "" && u.Path != "/", u.RawQuery != "":
-		errs = append(errs, errors.New("ALLMEND_BASE_URL must be scheme://host[:port] without path"))
-	default:
-		u.Path = ""
-		c.BaseURL = u
+		return nil, errors.New("ALLMEND_BASE_URL must be scheme://host[:port] without path")
 	}
+	u.Path = ""
+	return u, nil
+}
 
+// loginErrors checks that at least one login works and Google gets https.
+func (c Config) loginErrors() []error {
+	var errs []error
 	if (c.GoogleClientID == "") != (c.GoogleClientSecret == "") {
 		errs = append(errs, errors.New("set both ALLMEND_GOOGLE_CLIENT_ID and ALLMEND_GOOGLE_CLIENT_SECRET, or neither"))
 	}
@@ -130,11 +155,7 @@ func Load(environ []string) (Config, error) {
 	if !c.GoogleEnabled() && c.AdminPWHash == "" {
 		errs = append(errs, errors.New("without Google login ALLMEND_ADMIN_PASSWORD_HASH is required"))
 	}
-
-	if len(errs) > 0 {
-		return Config{}, fmt.Errorf("env.Load: %w", errors.Join(errs...))
-	}
-	return c, nil
+	return errs
 }
 
 // validAppName rejects names that would not show as typed: surrounding or

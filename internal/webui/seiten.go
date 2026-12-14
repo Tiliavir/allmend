@@ -150,7 +150,7 @@ func (s *Server) seitenNew(w http.ResponseWriter, r *http.Request, a account.Acc
 		d.Parent = &p
 		d.Rights = newRightsForm(p.ChildRights(a.ID), a.ID, all, &p, a)
 	}
-	s.render(w, r, http.StatusOK, "seiten/edit", Page{Title: "Neue Seite", Module: account.Seiten, Data: d})
+	s.render(w, r, http.StatusOK, tmplPageEdit, Page{Title: "Neue Seite", Module: account.Seiten, Data: d})
 }
 
 func (s *Server) seitenCreate(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -176,7 +176,7 @@ func (s *Server) seitenCreate(w http.ResponseWriter, r *http.Request, a account.
 	title, body := r.PostForm.Get("title"), r.PostForm.Get("body")
 	again := func(msg string, parent *pages.Page) {
 		d := seitenData{Title: title, Body: body, Parent: parent, Rights: newRightsForm(rights, a.ID, all, parent, a)}
-		s.render(w, r, http.StatusUnprocessableEntity, "seiten/edit", Page{Title: "Neue Seite", Module: account.Seiten,
+		s.render(w, r, http.StatusUnprocessableEntity, tmplPageEdit, Page{Title: "Neue Seite", Module: account.Seiten,
 			Error: msg, Data: d})
 	}
 	var parent *pages.Page
@@ -206,7 +206,7 @@ func (s *Server) seitenCreate(w http.ResponseWriter, r *http.Request, a account.
 	case err != nil:
 		s.fail(w, r, err)
 	default:
-		s.redirect(w, r, "/seiten/"+p.Slug, "Seite angelegt.")
+		s.redirect(w, r, pathPage+p.Slug, "Seite angelegt.")
 	}
 }
 
@@ -222,7 +222,7 @@ func (s *Server) seitenView(w http.ResponseWriter, r *http.Request, a account.Ac
 	}
 	tasks := markdown.Tasks{Text: pages.TaskText, Version: p.Version}
 	if p.CanWrite(a) {
-		tasks.Action = "/seiten/" + p.Slug + "/haken"
+		tasks.Action = pathPage + p.Slug + "/haken"
 	}
 	res, err := markdown.Render(p.Body, tasks)
 	if err != nil {
@@ -269,7 +269,7 @@ func (s *Server) seitenEdit(w http.ResponseWriter, r *http.Request, a account.Ac
 		s.status(w, r, http.StatusForbidden)
 		return
 	}
-	s.render(w, r, http.StatusOK, "seiten/edit", Page{Title: p.Title + " bearbeiten", Module: account.Seiten,
+	s.render(w, r, http.StatusOK, tmplPageEdit, Page{Title: editTitle(p.Title), Module: account.Seiten,
 		Data: seitenData{Page: p, Title: p.Title, Body: p.Body, Base: p.Version}})
 }
 
@@ -285,19 +285,19 @@ func (s *Server) seitenSave(w http.ResponseWriter, r *http.Request, a account.Ac
 	switch {
 	case errors.Is(err, pages.ErrConflict):
 		cur := p
-		s.render(w, r, http.StatusConflict, "seiten/edit", Page{Title: p.Title + " bearbeiten", Module: account.Seiten,
+		s.render(w, r, http.StatusConflict, tmplPageEdit, Page{Title: editTitle(p.Title), Module: account.Seiten,
 			Error: fmt.Sprintf("Jemand hat die Seite inzwischen geändert (jetzt Version %d). Deine Fassung steht unten im Formular, die aktuelle darunter – übernimm, was fehlt, und speichere dann.", p.Version),
 			Data:  seitenData{Page: p, Title: title, Body: body, Base: p.Version, Current: &cur}})
 		return
 	case errors.Is(err, pages.ErrInvalid):
-		s.render(w, r, http.StatusUnprocessableEntity, "seiten/edit", Page{Title: p.Title + " bearbeiten", Module: account.Seiten,
+		s.render(w, r, http.StatusUnprocessableEntity, tmplPageEdit, Page{Title: editTitle(p.Title), Module: account.Seiten,
 			Error: invalidPage, Data: seitenData{Page: p, Title: title, Body: body, Base: base}})
 		return
 	case err != nil:
 		s.pageError(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/seiten/"+p.Slug, "Gespeichert.")
+	s.redirect(w, r, pathPage+p.Slug, "Gespeichert.")
 }
 
 func (s *Server) seitenToggle(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -309,7 +309,7 @@ func (s *Server) seitenToggle(w http.ResponseWriter, r *http.Request, a account.
 		return
 	}
 	_, err := s.Pages.Toggle(r.Context(), a, slug, version, line, r.PostFormValue("text"))
-	back := "/seiten/" + slug
+	back := pathPage + slug
 	switch {
 	case errors.Is(err, pages.ErrNoTask):
 		s.redirect(w, r, back, "Diesen Eintrag gibt es nicht mehr – die Seite wurde inzwischen geändert.")
@@ -386,7 +386,7 @@ func (s *Server) seitenRightsSave(w http.ResponseWriter, r *http.Request, a acco
 		s.pageError(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/seiten/"+p.Slug, "Rechte gespeichert."+narrowedMessage(a, changed))
+	s.redirect(w, r, pathPage+p.Slug, "Rechte gespeichert."+narrowedMessage(a, changed))
 }
 
 // lockedMessage explains a refused narrowing without naming pages a may not read.
@@ -552,14 +552,14 @@ func (s *Server) seitenRestore(w http.ResponseWriter, r *http.Request, a account
 	}
 	_, err := s.Pages.Save(r.Context(), a, p.Slug, p.Version, rev.Title, rev.Body)
 	if errors.Is(err, pages.ErrConflict) {
-		s.redirect(w, r, "/seiten/"+p.Slug+"/versionen", "Die Seite wurde gerade geändert – bitte nochmals versuchen.")
+		s.redirect(w, r, pathPage+p.Slug+"/versionen", "Die Seite wurde gerade geändert – bitte nochmals versuchen.")
 		return
 	}
 	if err != nil {
 		s.pageError(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/seiten/"+p.Slug, fmt.Sprintf("Version %d wiederhergestellt.", rev.Version))
+	s.redirect(w, r, pathPage+p.Slug, fmt.Sprintf("Version %d wiederhergestellt.", rev.Version))
 }
 
 func (s *Server) seitenDelete(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -674,10 +674,10 @@ func (s *Server) seitenMoveSave(w http.ResponseWriter, r *http.Request, a accoun
 		s.redirect(w, r, "/seiten", "Dorthin lässt sich die Seite nicht verschieben – die Liste hat sich vielleicht inzwischen geändert.")
 		return
 	case errors.Is(err, pages.ErrManage):
-		s.redirect(w, r, "/seiten/"+slug, "Dort dürften weniger Leute die Seite lesen. Das darf nur, wer sie angelegt hat.")
+		s.redirect(w, r, pathPage+slug, "Dort dürften weniger Leute die Seite lesen. Das darf nur, wer sie angelegt hat.")
 		return
 	case errors.As(err, &locked):
-		s.redirect(w, r, "/seiten/"+slug, "Nicht verschoben: "+lockedMessage(a, locked))
+		s.redirect(w, r, pathPage+slug, "Nicht verschoben: "+lockedMessage(a, locked))
 		return
 	case err != nil:
 		s.pageError(w, r, err)
@@ -688,5 +688,5 @@ func (s *Server) seitenMoveSave(w http.ResponseWriter, r *http.Request, a accoun
 		s.redirect(w, r, "/seiten#seite-"+p.ID, msg)
 		return
 	}
-	s.redirect(w, r, "/seiten/"+p.Slug, strings.TrimSpace("Verschoben. "+msg))
+	s.redirect(w, r, pathPage+p.Slug, strings.TrimSpace("Verschoben. "+msg))
 }

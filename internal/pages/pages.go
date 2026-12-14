@@ -470,29 +470,43 @@ func (s *Service) Toggle(ctx context.Context, a account.Account, slug string, ve
 		return p, ErrForbidden
 	}
 	lines := strings.Split(p.Body, "\n")
-	target := -1
-	if p.Version == version && line >= 0 && line < len(lines) {
-		if t, ok := TaskText(lines[line]); ok && t == text {
-			target = line
+	target := line
+	if p.Version != version || !isTask(lines, line, text) {
+		if target, err = findTask(lines, text); err != nil {
+			return p, err
 		}
-	}
-	if target < 0 {
-		for i, l := range lines {
-			if t, ok := TaskText(l); ok && t == text {
-				if target >= 0 {
-					return p, ErrAmbiguous
-				}
-				target = i
-			}
-		}
-	}
-	if target < 0 {
-		return p, ErrNoTask
 	}
 	lines[target] = toggleLine(lines[target])
 	base := p.Version
 	p.Body, p.Version, p.UpdatedAt, p.UpdatedBy = strings.Join(lines, "\n"), base+1, s.now(), a.ID
 	return p, s.Repo.Update(ctx, p, base)
+}
+
+// isTask reports whether lines[i] is the task item text.
+func isTask(lines []string, i int, text string) bool {
+	if i < 0 || i >= len(lines) {
+		return false
+	}
+	t, ok := TaskText(lines[i])
+	return ok && t == text
+}
+
+// findTask is the line of the only task item text.
+func findTask(lines []string, text string) (int, error) {
+	target := -1
+	for i := range lines {
+		if !isTask(lines, i, text) {
+			continue
+		}
+		if target >= 0 {
+			return -1, ErrAmbiguous
+		}
+		target = i
+	}
+	if target < 0 {
+		return -1, ErrNoTask
+	}
+	return target, nil
 }
 
 // TaskText returns the text of a Markdown task list item ("- [ ] text").
@@ -506,29 +520,14 @@ func TaskText(line string) (string, bool) {
 
 // taskBox returns the index of "[" of the checkbox, or -1.
 func taskBox(line string) int {
-	i := 0
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t' || line[i] == '>') {
-		i++
-	}
-	switch {
-	case i < len(line) && strings.ContainsRune("-*+", rune(line[i])):
-		i++
-	default:
-		j := i
-		for j < len(line) && line[j] >= '0' && line[j] <= '9' {
-			j++
-		}
-		if j == i || j >= len(line) || (line[j] != '.' && line[j] != ')') {
-			return -1
-		}
-		i = j + 1
+	i := skipAny(line, 0, " \t>")
+	if i = listMarker(line, i); i < 0 {
+		return -1
 	}
 	if i >= len(line) || (line[i] != ' ' && line[i] != '\t') {
 		return -1
 	}
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
+	i = skipAny(line, i, " \t")
 	if i+2 >= len(line) || line[i] != '[' || line[i+2] != ']' || !strings.ContainsRune(" xX", rune(line[i+1])) {
 		return -1
 	}
@@ -536,6 +535,27 @@ func taskBox(line string) int {
 		return -1
 	}
 	return i
+}
+
+// skipAny skips the characters of set in line from i on.
+func skipAny(line string, i int, set string) int {
+	for i < len(line) && strings.IndexByte(set, line[i]) >= 0 {
+		i++
+	}
+	return i
+}
+
+// listMarker returns the index after the list marker ("-", "*", "+", "1."
+// or "1)") at i, or -1.
+func listMarker(line string, i int) int {
+	if i < len(line) && strings.ContainsRune("-*+", rune(line[i])) {
+		return i + 1
+	}
+	j := skipAny(line, i, "0123456789")
+	if j == i || j >= len(line) || (line[j] != '.' && line[j] != ')') {
+		return -1
+	}
+	return j + 1
 }
 
 func toggleLine(line string) string {

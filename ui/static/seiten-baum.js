@@ -36,7 +36,10 @@ if (tree && form) {
     if (!li || drag.li.contains(li)) return null;
     const r = li.querySelector(".zeile").getBoundingClientRect();
     const f = (y - r.top) / r.height;
-    return { li, zone: f < 0.25 ? "before" : f > 0.75 ? "after" : "into" };
+    let zone = "into";
+    if (f < 0.25) zone = "before";
+    else if (f > 0.75) zone = "after";
+    return { li, zone };
   };
 
   const show = (t) => {
@@ -97,7 +100,7 @@ if (tree && form) {
   });
 
   tree.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.pointer) return;
+    if (drag?.pointer !== e.pointerId) return;
     if (!drag.active) {
       const far = Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > MOVE_PX;
       if (e.pointerType === "mouse") {
@@ -112,7 +115,7 @@ if (tree && form) {
   });
 
   tree.addEventListener("pointerup", (e) => {
-    if (!drag || e.pointerId !== drag.pointer) return;
+    if (drag?.pointer !== e.pointerId) return;
     if (drag.active) {
       e.preventDefault();
       finish();

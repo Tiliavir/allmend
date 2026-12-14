@@ -35,8 +35,8 @@ func scanAccount(row interface{ Scan(...any) error }) (account.Account, error) {
 	return a, err
 }
 
-func (r *Accounts) one(ctx context.Context, where string, arg any) (account.Account, error) {
-	a, err := scanAccount(r.s.db.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts WHERE `+where, arg))
+func (r *Accounts) one(ctx context.Context, where constSQL, arg any) (account.Account, error) {
+	a, err := scanAccount(queryRow(ctx, r.s.db, `SELECT `+accountCols+` FROM accounts WHERE `+where, arg))
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, account.ErrNotFound
 	}
@@ -64,7 +64,7 @@ func (r *Accounts) ByGoogleSub(ctx context.Context, sub string) (account.Account
 
 // List returns all accounts ordered by name and e-mail.
 func (r *Accounts) List(ctx context.Context) ([]account.Account, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+accountCols+` FROM accounts ORDER BY name COLLATE NOCASE, email`)
+	rows, err := query(ctx, r.s.db, `SELECT `+accountCols+` FROM accounts ORDER BY name COLLATE NOCASE, email`)
 	if err != nil {
 		return nil, fmt.Errorf("store.Accounts.List: %w", err)
 	}
@@ -116,49 +116,19 @@ func (r *Accounts) Update(ctx context.Context, a account.Account) error {
 }
 
 func (r *Accounts) write(ctx context.Context, a account.Account, insert bool) error {
-	for _, m := range a.Modules {
-		if !account.KnownModule(m) {
-			return fmt.Errorf("%w: %q", account.ErrUnknownMod, m)
-		}
-	}
-	if !slices.Contains(account.Themes, a.Theme) {
-		return fmt.Errorf("%w: %q", account.ErrUnknownTheme, a.Theme)
+	if err := validAccount(a); err != nil {
+		return err
 	}
 	tx, err := r.s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store.Accounts begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	args := []any{a.Email, a.Name, b2i(a.IsAdmin), string(a.Status), nullStr(a.GoogleSub), nullStr(a.PasswordHash), b2i(a.PasswordMustChange), string(a.Theme), fmtTime(a.UpdatedAt)}
-	if insert {
-		_, err = tx.ExecContext(ctx, `INSERT INTO accounts (email, name, is_admin, status, google_sub, password_hash, password_must_change, theme, updated_at, id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-			append(args, a.ID, fmtTime(a.CreatedAt))...)
-	} else {
-		var res sql.Result
-		res, err = tx.ExecContext(ctx, `UPDATE accounts SET email=?, name=?, is_admin=?, status=?, google_sub=?, password_hash=?, password_must_change=?, theme=?, updated_at=? WHERE id=?`,
-			append(args, a.ID)...)
-		if err == nil {
-			if n, _ := res.RowsAffected(); n == 0 {
-				return account.ErrNotFound
-			}
-		}
+	if err := writeAccountRow(ctx, tx, a, insert); err != nil {
+		return err
 	}
-	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed: accounts.email") {
-			return account.ErrEmailTaken
-		}
-		return fmt.Errorf("store.Accounts write: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM account_modules WHERE account_id = ?`, a.ID); err != nil {
-		return fmt.Errorf("store.Accounts modules delete: %w", err)
-	}
-	ms := slices.Clone(a.Modules)
-	slices.Sort(ms)
-	for _, m := range slices.Compact(ms) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO account_modules (account_id, module) VALUES (?, ?)`, a.ID, string(m)); err != nil {
-			return fmt.Errorf("store.Accounts modules insert: %w", err)
-		}
+	if err := writeModules(ctx, tx, a); err != nil {
+		return err
 	}
 	if a.Status == account.Disabled {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE account_id = ?`, a.ID); err != nil {
@@ -169,6 +139,59 @@ func (r *Accounts) write(ctx context.Context, a account.Account, insert bool) er
 		return err
 	}
 	return tx.Commit()
+}
+
+// validAccount refuses unknown modules and themes.
+func validAccount(a account.Account) error {
+	for _, m := range a.Modules {
+		if !account.KnownModule(m) {
+			return fmt.Errorf("%w: %q", account.ErrUnknownMod, m)
+		}
+	}
+	if !slices.Contains(account.Themes, a.Theme) {
+		return fmt.Errorf("%w: %q", account.ErrUnknownTheme, a.Theme)
+	}
+	return nil
+}
+
+// writeAccountRow inserts or updates the account's row.
+func writeAccountRow(ctx context.Context, tx *sql.Tx, a account.Account, insert bool) error {
+	args := []any{a.Email, a.Name, b2i(a.IsAdmin), string(a.Status), nullStr(a.GoogleSub), nullStr(a.PasswordHash), b2i(a.PasswordMustChange), string(a.Theme), fmtTime(a.UpdatedAt)}
+	var res sql.Result
+	var err error
+	if insert {
+		_, err = tx.ExecContext(ctx, `INSERT INTO accounts (email, name, is_admin, status, google_sub, password_hash, password_must_change, theme, updated_at, id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			append(args, a.ID, fmtTime(a.CreatedAt))...)
+	} else {
+		res, err = tx.ExecContext(ctx, `UPDATE accounts SET email=?, name=?, is_admin=?, status=?, google_sub=?, password_hash=?, password_must_change=?, theme=?, updated_at=? WHERE id=?`,
+			append(args, a.ID)...)
+	}
+	switch {
+	case err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: accounts.email"):
+		return account.ErrEmailTaken
+	case err != nil:
+		return fmt.Errorf("store.Accounts write: %w", err)
+	case !insert:
+		if n, _ := res.RowsAffected(); n == 0 {
+			return account.ErrNotFound
+		}
+	}
+	return nil
+}
+
+// writeModules replaces the account's modules.
+func writeModules(ctx context.Context, tx *sql.Tx, a account.Account) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM account_modules WHERE account_id = ?`, a.ID); err != nil {
+		return fmt.Errorf("store.Accounts modules delete: %w", err)
+	}
+	ms := slices.Clone(a.Modules)
+	slices.Sort(ms)
+	for _, m := range slices.Compact(ms) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO account_modules (account_id, module) VALUES (?, ?)`, a.ID, string(m)); err != nil {
+			return fmt.Errorf("store.Accounts modules insert: %w", err)
+		}
+	}
+	return nil
 }
 
 // keepAdmin fails with ErrLastAdmin when active accounts remain but no

@@ -144,34 +144,39 @@ func objName(s Ship) string {
 // layout checks that objects lie on the board, do not overlap and, unless
 // touching is allowed, do not touch.
 func layout(objs []Ship, n int, touching bool) error {
-	occ := map[[2]int]int{}
-	for i, s := range objs {
-		for _, c := range s.Cells() {
-			if c[0] < 0 || c[1] < 0 || c[0] >= n || c[1] >= n {
-				return fmt.Errorf("%w: %s %s ragt über den Rand", ErrPlacement, objName(s), Coord(s.X, s.Y))
-			}
-			if j, ok := occ[c]; ok {
-				return fmt.Errorf("%w: %s und %s überlappen bei %s", ErrPlacement, objName(objs[j]), objName(s), Coord(c[0], c[1]))
-			}
-			occ[c] = i
-		}
-	}
-	if touching {
-		return nil
+	occ, err := occupy(objs, n)
+	if err != nil || touching {
+		return err
 	}
 	// Deterministic order for a stable message.
 	for i, s := range objs {
 		for _, c := range s.Cells() {
-			for dx := -1; dx <= 1; dx++ {
-				for dy := -1; dy <= 1; dy++ {
-					if j, ok := occ[[2]int{c[0] + dx, c[1] + dy}]; ok && j != i {
-						return fmt.Errorf("%w: %s und %s berühren sich bei %s", ErrPlacement, objName(s), objName(objs[j]), Coord(c[0], c[1]))
-					}
+			for _, nb := range neighbours(c, n) {
+				if j, ok := occ[nb]; ok && j != i {
+					return fmt.Errorf("%w: %s und %s berühren sich bei %s", ErrPlacement, objName(s), objName(objs[j]), Coord(c[0], c[1]))
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// occupy maps each cell to the object on it; objects must lie on the board
+// and not overlap.
+func occupy(objs []Ship, n int) (map[[2]int]int, error) {
+	occ := map[[2]int]int{}
+	for i, s := range objs {
+		for _, c := range s.Cells() {
+			if c[0] < 0 || c[1] < 0 || c[0] >= n || c[1] >= n {
+				return nil, fmt.Errorf("%w: %s %s ragt über den Rand", ErrPlacement, objName(s), Coord(s.X, s.Y))
+			}
+			if j, ok := occ[c]; ok {
+				return nil, fmt.Errorf("%w: %s und %s überlappen bei %s", ErrPlacement, objName(objs[j]), objName(s), Coord(c[0], c[1]))
+			}
+			occ[c] = i
+		}
+	}
+	return occ, nil
 }
 
 // RandomFleet places the fleet at random; it restarts when stuck.
@@ -188,37 +193,46 @@ func RandomSetup(r *rand.Rand, n, mines int, touching bool) ([]Ship, [][2]int) {
 		sizes = append(sizes, 1)
 	}
 	for {
-		var objs []Ship
-		ok := true
-		for _, size := range sizes {
-			placed := false
-			for range 200 {
-				s := Ship{Size: size, Horizontal: size == 1 || r.IntN(2) == 0}
-				if s.Horizontal {
-					s.X, s.Y = r.IntN(n-size+1), r.IntN(n)
-				} else {
-					s.X, s.Y = r.IntN(n), r.IntN(n-size+1)
-				}
-				if layout(append(slices.Clone(objs), s), n, touching) == nil {
-					objs = append(objs, s)
-					placed = true
-					break
-				}
-			}
-			if !placed {
-				ok = false
-				break
-			}
+		objs, ok := placeAll(r, n, sizes, touching)
+		if !ok {
+			continue
 		}
-		if ok {
-			ships := objs[:len(Fleet)]
-			var ms [][2]int
-			for _, m := range objs[len(Fleet):] {
-				ms = append(ms, [2]int{m.X, m.Y})
-			}
-			return ships, ms
+		ships := objs[:len(Fleet)]
+		var ms [][2]int
+		for _, m := range objs[len(Fleet):] {
+			ms = append(ms, [2]int{m.X, m.Y})
+		}
+		return ships, ms
+	}
+}
+
+// placeAll places objects of the given sizes one after another; false when
+// one does not fit after 200 tries.
+func placeAll(r *rand.Rand, n int, sizes []int, touching bool) ([]Ship, bool) {
+	var objs []Ship
+	for _, size := range sizes {
+		s, ok := placeOne(r, n, objs, size, touching)
+		if !ok {
+			return nil, false
+		}
+		objs = append(objs, s)
+	}
+	return objs, true
+}
+
+func placeOne(r *rand.Rand, n int, objs []Ship, size int, touching bool) (Ship, bool) {
+	for range 200 {
+		s := Ship{Size: size, Horizontal: size == 1 || r.IntN(2) == 0}
+		if s.Horizontal {
+			s.X, s.Y = r.IntN(n-size+1), r.IntN(n)
+		} else {
+			s.X, s.Y = r.IntN(n), r.IntN(n-size+1)
+		}
+		if layout(append(slices.Clone(objs), s), n, touching) == nil {
+			return s, true
 		}
 	}
+	return Ship{}, false
 }
 
 // Coord names a cell like "B7" (column letter, row number).

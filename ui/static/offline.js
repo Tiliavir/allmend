@@ -4,7 +4,7 @@
 // server; the chip in the header shows its time and state. Entries still in
 // the outbox show on their list pages. Without service worker support
 // nothing happens.
-import { showPending } from "/static/pending.js";
+import { showPending } from "./pending.js";
 
 const sw = navigator.serviceWorker;
 const link = document.querySelector("[data-outbox]");
@@ -101,8 +101,22 @@ function pendingRows() {
   );
 }
 
+// register and refreshOnce start work in the service worker and return at
+// once: offline.js is imported by other modules, which a top-level await
+// would hold up (refreshing every copy takes a while).
+function register() {
+  sw.register("/sw.js").catch(() => {}); // without it, pages still work online
+}
+
+// Once per start of the app: renew every copy on this device.
+function refreshOnce() {
+  if (sessionStorage.getItem("allmend-aufgefrischt")) return;
+  sessionStorage.setItem("allmend-aufgefrischt", "1");
+  ask({ type: "refresh" }).catch(() => {}); // next start tries again
+}
+
 if (sw) {
-  sw.register("/sw.js").catch(() => {});
+  register();
   sw.addEventListener("message", (e) => {
     if (e.data?.type === "geaendert") changed(e.data.modules);
     else if (e.data?.type === "outbox") {
@@ -115,11 +129,7 @@ if (sw) {
   checkCopy();
   pendingRows();
   transfer();
-  // Once per start of the app: renew every copy on this device.
-  if (!sessionStorage.getItem("allmend-aufgefrischt")) {
-    sessionStorage.setItem("allmend-aufgefrischt", "1");
-    ask({ type: "refresh" }).catch(() => {});
-  }
+  refreshOnce();
 
   // Logout clears the outbox (Clear-Site-Data): warn first if it is not empty.
   const logout = document.querySelector('form[action="/abmelden"]');

@@ -42,11 +42,11 @@ if (sea && setupForm) {
   const parse = (v) => {
     const m = /^([A-La-l])(\d{1,2})$/.exec(v.trim());
     if (!m) return null;
-    const x = m[1].toUpperCase().charCodeAt(0) - 65;
+    const x = m[1].toUpperCase().codePointAt(0) - 65;
     const y = Number(m[2]) - 1;
     return x < n && y >= 0 && y < n ? { x, y } : null;
   };
-  const coord = (x, y) => String.fromCharCode(65 + x) + (y + 1);
+  const coord = (x, y) => String.fromCodePoint(65 + x) + (y + 1);
 
   // Objects in form order: ships (start + direction), then mines.
   const starts = [...setupForm.querySelectorAll("input[name=start]")];
@@ -71,8 +71,9 @@ if (sea && setupForm) {
   };
 
   let drag = null; // { o, grab, start, moved, target }
-  const render = () => {
-    const owner = new Map(); // "x,y" -> [object index]
+  // owners maps "x,y" to the indexes of the objects on it (not the one dragged).
+  const owners = () => {
+    const owner = new Map();
     objs.forEach((o, i) => {
       if (drag?.moved && drag.o === o) return;
       const p = pos(o);
@@ -82,30 +83,41 @@ if (sea && setupForm) {
         owner.set(k, [...(owner.get(k) ?? []), i]);
       }
     });
-    const bad = new Set();
-    for (const [k, list] of owner) {
-      if (list.length > 1) bad.add(k);
-      if (touching) continue;
-      const [x, y] = k.split(",").map(Number);
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          const other = owner.get(`${x + dx},${y + dy}`);
-          if (other?.some((j) => !list.includes(j))) bad.add(k);
-        }
+    return owner;
+  };
+  // touchesOther: a cell next to (x, y) belongs to an object not in list.
+  const touchesOther = (owner, x, y, list) => {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        if (owner.get(`${x + dx},${y + dy}`)?.some((j) => !list.includes(j))) return true;
       }
     }
-    const drop = new Set();
-    const lifted = new Set();
-    if (drag?.moved) {
-      for (const [x, y] of cellsOf(drag.target, drag.o.size)) drop.add(`${x},${y}`);
-      const p = pos(drag.o);
-      if (p) for (const [x, y] of cellsOf(p, drag.o.size)) lifted.add(`${x},${y}`);
+    return false;
+  };
+  // conflicts are the cells where objects overlap or (unless allowed) touch.
+  const conflicts = (owner) => {
+    const bad = new Set();
+    for (const [k, list] of owner) {
+      const [x, y] = k.split(",").map(Number);
+      if (list.length > 1 || (!touching && touchesOther(owner, x, y, list))) bad.add(k);
     }
+    return bad;
+  };
+  const keys = (p, size) => new Set(p ? cellsOf(p, size).map(([x, y]) => `${x},${y}`) : []);
+  const cellClass = (list, lift) => {
+    if (!list && !lift) return "empty";
+    const mine = list ? list.length === 1 && objs[list[0]].size === 1 : drag.o.size === 1;
+    return mine ? "mine" : "ship";
+  };
+  const render = () => {
+    const owner = owners();
+    const bad = conflicts(owner);
+    const drop = drag?.moved ? keys(drag.target, drag.o.size) : new Set();
+    const lifted = drag?.moved ? keys(pos(drag.o), drag.o.size) : new Set();
     for (const [k, td] of cells) {
       const list = owner.get(k);
-      const isMine = list?.length === 1 && objs[list[0]].size === 1;
       const lift = lifted.has(k) && !list;
-      td.className = list || lift ? (isMine || (lift && drag.o.size === 1) ? "mine" : "ship") : "empty";
+      td.className = cellClass(list, lift);
       td.classList.toggle("conflict", bad.has(k));
       td.classList.toggle("drop", drop.has(k));
       td.classList.toggle("lifted", lift);

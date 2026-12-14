@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -286,115 +287,124 @@ func TestPageTree(t *testing.T) {
 	other := account.Account{ID: "x", Email: "x@example.org", Status: account.Active, Theme: account.ThemeAuto, CreatedAt: now, UpdatedAt: now}
 	_ = s.Accounts().Insert(ctx, owner)
 	_ = s.Accounts().Insert(ctx, other)
-	svc := pages.Service{Repo: s.Pages()}
-	mk := func(parent, title string) pages.Page {
-		t.Helper()
-		p, err := svc.Create(ctx, owner, parent, title, "", pages.Public)
-		if err != nil {
-			t.Fatalf("create %s: %v", title, err)
-		}
-		return p
-	}
-	order := func(ns []pages.Node) string {
-		var out []string
-		var walk func(ns []pages.Node, depth int)
-		walk = func(ns []pages.Node, depth int) {
-			for _, n := range ns {
-				out = append(out, strings.Repeat("-", depth)+n.Page.Title)
-				walk(n.Children, depth+1)
-			}
-		}
-		walk(ns, 0)
-		return strings.Join(out, ",")
-	}
-	tree := func() string {
-		t.Helper()
-		ns, err := svc.Tree(ctx, owner)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return order(ns)
-	}
+	c := &treeCase{s: s, svc: pages.Service{Repo: s.Pages()}, ctx: ctx, owner: owner, other: other}
+	c.moves(t)
+	c.narrowing(t)
+}
 
-	a, b, c := mk("", "A"), mk("", "B"), mk("", "C")
-	a1, a2 := mk(a.ID, "A1"), mk(a.ID, "A2")
-	if got := tree(); got != "A,-A1,-A2,B,C" {
-		t.Fatalf("tree: %s", got)
+// treeCase is the setting of TestPageTree: an owner of the pages and
+// another account.
+type treeCase struct {
+	s            *store.Store
+	svc          pages.Service
+	ctx          context.Context
+	owner, other account.Account
+}
+
+func (c *treeCase) mk(t *testing.T, parent, title string) pages.Page {
+	t.Helper()
+	p, err := c.svc.Create(c.ctx, c.owner, parent, title, "", pages.Public)
+	if err != nil {
+		t.Fatalf("create %s: %v", title, err)
 	}
-	// Reorder: C before A.
-	if _, _, err := svc.Move(ctx, owner, c.Slug, "", a.ID); err != nil {
+	return p
+}
+
+// tree is the tree as viewer sees it, "-" per level.
+func (c *treeCase) tree(t *testing.T, viewer account.Account) string {
+	t.Helper()
+	ns, err := c.svc.Tree(c.ctx, viewer)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := tree(); got != "C,A,-A1,-A2,B" {
-		t.Fatalf("reorder: %s", got)
+	return pageOrder(ns, 0)
+}
+
+// pageOrder lists the titles in order, "-" per level below depth.
+func pageOrder(ns []pages.Node, depth int) string {
+	var out []string
+	for _, n := range ns {
+		out = append(out, strings.Repeat("-", depth)+n.Page.Title)
+		if sub := pageOrder(n.Children, depth+1); sub != "" {
+			out = append(out, sub)
+		}
 	}
-	// Reparent: B below A, before A1.
-	if _, _, err := svc.Move(ctx, owner, b.Slug, a.ID, a1.ID); err != nil {
+	return strings.Join(out, ",")
+}
+
+// moves: reorder, reparent, reject loops and bad targets, only editors
+// move; deleting a page hands its children to its parent.
+func (c *treeCase) moves(t *testing.T) {
+	t.Helper()
+	a, b, p := c.mk(t, "", "A"), c.mk(t, "", "B"), c.mk(t, "", "C")
+	a1, a2 := c.mk(t, a.ID, "A1"), c.mk(t, a.ID, "A2")
+	c.want(t, "tree", "A,-A1,-A2,B,C")
+	if _, _, err := c.svc.Move(c.ctx, c.owner, p.Slug, "", a.ID); err != nil { // C before A
 		t.Fatal(err)
 	}
-	if got := tree(); got != "C,A,-B,-A1,-A2" {
-		t.Fatalf("reparent: %s", got)
+	c.want(t, "reorder", "C,A,-A1,-A2,B")
+	if _, _, err := c.svc.Move(c.ctx, c.owner, b.Slug, a.ID, a1.ID); err != nil { // B below A, before A1
+		t.Fatal(err)
 	}
-	// Loops and bad targets are rejected, nothing changes.
+	c.want(t, "reparent", "C,A,-B,-A1,-A2")
 	for name, args := range map[string][3]string{
 		"onto itself":      {a.Slug, a.ID, ""},
 		"below descendant": {a.Slug, a2.ID, ""},
 		"unknown parent":   {a.Slug, "ffffffffffffffffffffffffffffffff", ""},
-		"before non-child": {a1.Slug, a.ID, c.ID},
+		"before non-child": {a1.Slug, a.ID, p.ID},
 		"before itself":    {a1.Slug, a.ID, a1.ID},
 	} {
-		if _, _, err := svc.Move(ctx, owner, args[0], args[1], args[2]); !errors.Is(err, pages.ErrPlace) {
+		if _, _, err := c.svc.Move(c.ctx, c.owner, args[0], args[1], args[2]); !errors.Is(err, pages.ErrPlace) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if got := tree(); got != "C,A,-B,-A1,-A2" {
-		t.Fatalf("after rejected moves: %s", got)
-	}
-	// Only people who may edit can move.
-	if _, _, err := svc.SetRights(ctx, owner, a1.Slug, pages.Rights{ReadAll: true}); err != nil {
+	c.want(t, "after rejected moves", "C,A,-B,-A1,-A2")
+	if _, _, err := c.svc.SetRights(c.ctx, c.owner, a1.Slug, pages.Rights{ReadAll: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.Move(ctx, other, a1.Slug, "", ""); !errors.Is(err, pages.ErrForbidden) {
+	if _, _, err := c.svc.Move(c.ctx, c.other, a1.Slug, "", ""); !errors.Is(err, pages.ErrForbidden) {
 		t.Fatalf("reader moved: %v", err)
 	}
-	// Deleting a page hands its children to its parent, in order, last.
-	if err := svc.Delete(ctx, owner, a.Slug); err != nil {
+	if err := c.svc.Delete(c.ctx, c.owner, a.Slug); err != nil {
 		t.Fatal(err)
 	}
-	if got := tree(); got != "C,B,A1,A2" {
-		t.Fatalf("delete: %s", got)
+	c.want(t, "delete", "C,B,A1,A2")
+}
+
+// want checks the owner's tree.
+func (c *treeCase) want(t *testing.T, what, want string) {
+	t.Helper()
+	if got := c.tree(t, c.owner); got != want {
+		t.Fatalf("%s: %s", what, got)
 	}
-	// Narrowing a page narrows its subpages: the reader sees neither.
-	priv := mk("", "Privat")
-	kid := mk(priv.ID, "Kind")
-	_, changed, err := svc.SetRights(ctx, owner, priv.Slug, pages.Rights{})
+}
+
+// narrowing a page narrows its subpages: the reader sees neither. Should
+// stored rights ever break the rule, the page shows at the top level and
+// the hidden parent stays hidden.
+func (c *treeCase) narrowing(t *testing.T) {
+	t.Helper()
+	priv := c.mk(t, "", "Privat")
+	kid := c.mk(t, priv.ID, "Kind")
+	_, changed, err := c.svc.SetRights(c.ctx, c.owner, priv.Slug, pages.Rights{})
 	if err != nil || len(changed) != 1 || changed[0].ID != kid.ID {
 		t.Fatalf("narrow parent: %v %v", changed, err)
 	}
-	ns, err := svc.Tree(ctx, other)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := order(ns); strings.Contains(got, "Kind") || strings.Contains(got, "Privat") {
+	if got := c.tree(t, c.other); strings.Contains(got, "Kind") || strings.Contains(got, "Privat") {
 		t.Fatalf("hidden parent: %s", got)
 	}
-	// Should stored rights ever break the rule, the page shows at the top
-	// level and the hidden parent stays hidden.
 	kid.ReadAll = true
-	if err := s.Pages().SetRights(ctx, kid); err != nil {
+	if err := c.s.Pages().SetRights(c.ctx, kid); err != nil {
 		t.Fatal(err)
 	}
-	if ns, err = svc.Tree(ctx, other); err != nil {
-		t.Fatal(err)
-	}
-	if got := order(ns); !strings.Contains(got, "Kind") || strings.Contains(got, "Privat") || strings.Contains(got, "-Kind") {
+	if got := c.tree(t, c.other); !strings.Contains(got, "Kind") || strings.Contains(got, "Privat") || strings.Contains(got, "-Kind") {
 		t.Fatalf("fallback: %s", got)
 	}
-	up, err := svc.Ancestors(ctx, other, kid)
+	up, err := c.svc.Ancestors(c.ctx, c.other, kid)
 	if err != nil || len(up) != 0 {
 		t.Fatalf("ancestors leak: %v %v", up, err)
 	}
-	if _, err := svc.Create(ctx, other, priv.ID, "Frech", "", pages.Public); !errors.Is(err, pages.ErrPlace) {
+	if _, err := c.svc.Create(c.ctx, c.other, priv.ID, "Frech", "", pages.Public); !errors.Is(err, pages.ErrPlace) {
 		t.Fatalf("created below invisible page: %v", err)
 	}
 }
@@ -404,138 +414,163 @@ func TestPageTree(t *testing.T) {
 func TestPageRightsInheritance(t *testing.T) {
 	t.Parallel()
 	s, _ := open(t)
-	ctx := context.Background()
-	now := time.Now().UTC()
-	acc := func(id string, admin bool) account.Account {
-		a := account.Account{ID: id, Email: id + "@example.org", IsAdmin: admin, Status: account.Active, Theme: account.ThemeAuto, CreatedAt: now, UpdatedAt: now}
-		if err := s.Accounts().Insert(ctx, a); err != nil {
-			t.Fatal(err)
-		}
-		return a
-	}
-	anna, ben, mia := acc("anna", true), acc("ben", false), acc("mia", false)
-	svc := pages.Service{Repo: s.Pages()}
-	get := func(slug string) pages.Page {
-		t.Helper()
-		p, err := s.Pages().BySlug(ctx, slug)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	audience := func(p pages.Page) string {
-		x := p.Audience()
-		if x.All {
-			return "all"
-		}
-		var ids []string
-		for id := range x.IDs {
-			ids = append(ids, id)
-		}
-		slices.Sort(ids)
-		return strings.Join(ids, ",")
-	}
+	c := &rightsCase{s: s, svc: pages.Service{Repo: s.Pages()}, ctx: context.Background()}
+	c.anna, c.ben, c.mia = c.acc(t, "anna", true), c.acc(t, "ben", false), c.acc(t, "mia", false)
+	c.subpages(t)
+	c.lockOut(t)
+	c.narrowBranch(t)
+	c.moveBelow(t)
+}
 
-	// Geschenke: anna and ben read, ben edits.
-	gifts, err := svc.Create(ctx, anna, "", "Geschenke", "", pages.Rights{Readers: []string{ben.ID}})
+// rightsCase is the setting of TestPageRightsInheritance: Geschenke (Anna
+// and Ben read), Ben's Wunschliste below it and Anna's Ideen below that.
+type rightsCase struct {
+	s                 *store.Store
+	svc               pages.Service
+	ctx               context.Context
+	anna, ben, mia    account.Account
+	gifts, wish, idea pages.Page
+}
+
+func (c *rightsCase) acc(t *testing.T, id string, admin bool) account.Account {
+	t.Helper()
+	now := time.Now().UTC()
+	a := account.Account{ID: id, Email: id + "@example.org", IsAdmin: admin, Status: account.Active, Theme: account.ThemeAuto, CreatedAt: now, UpdatedAt: now}
+	if err := c.s.Accounts().Insert(c.ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func (c *rightsCase) get(t *testing.T, slug string) pages.Page {
+	t.Helper()
+	p, err := c.s.Pages().BySlug(c.ctx, slug)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A new subpage starts as wide as the parent allows, and no wider.
-	if r := gifts.ChildRights(ben.ID); r.ReadAll || r.WriteAll || !slices.Equal(r.Writers, []string{anna.ID}) {
+	return p
+}
+
+// audience lists who may read p: "all" or the sorted ids.
+func audience(p pages.Page) string {
+	x := p.Audience()
+	if x.All {
+		return "all"
+	}
+	ids := slices.Sorted(maps.Keys(x.IDs))
+	return strings.Join(ids, ",")
+}
+
+// subpages: a new subpage starts as wide as the parent allows, and no
+// wider; the page itself may not get wider than its parent.
+func (c *rightsCase) subpages(t *testing.T) {
+	t.Helper()
+	var err error
+	if c.gifts, err = c.svc.Create(c.ctx, c.anna, "", "Geschenke", "", pages.Rights{Readers: []string{c.ben.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.gifts.ChildRights(c.ben.ID); r.ReadAll || r.WriteAll || !slices.Equal(r.Writers, []string{c.anna.ID}) {
 		t.Fatalf("child rights: %+v", r)
 	}
-	if _, err := svc.Create(ctx, ben, gifts.ID, "Offen", "", pages.Public); !errors.Is(err, pages.ErrWider) {
+	if _, err := c.svc.Create(c.ctx, c.ben, c.gifts.ID, "Offen", "", pages.Public); !errors.Is(err, pages.ErrWider) {
 		t.Fatalf("public below private: %v", err)
 	}
-	if _, err := svc.Create(ctx, ben, gifts.ID, "Mia", "", pages.Rights{Readers: []string{mia.ID}}); !errors.Is(err, pages.ErrWider) {
+	if _, err := c.svc.Create(c.ctx, c.ben, c.gifts.ID, "Mia", "", pages.Rights{Readers: []string{c.mia.ID}}); !errors.Is(err, pages.ErrWider) {
 		t.Fatalf("extra reader below private: %v", err)
 	}
-	wish, err := svc.Create(ctx, ben, gifts.ID, "Wunschliste", "", gifts.ChildRights(ben.ID))
-	if err != nil {
+	if c.wish, err = c.svc.Create(c.ctx, c.ben, c.gifts.ID, "Wunschliste", "", c.gifts.ChildRights(c.ben.ID)); err != nil {
 		t.Fatal(err)
 	}
-	ideas, err := svc.Create(ctx, anna, wish.ID, "Ideen", "", wish.ChildRights(anna.ID))
-	if err != nil || audience(ideas) != "anna,ben" {
-		t.Fatalf("grandchild: %v %s", err, audience(ideas))
+	c.idea, err = c.svc.Create(c.ctx, c.anna, c.wish.ID, "Ideen", "", c.wish.ChildRights(c.anna.ID))
+	if err != nil || audience(c.idea) != "anna,ben" {
+		t.Fatalf("grandchild: %v %s", err, audience(c.idea))
 	}
-	// The page itself may not get wider than its parent.
-	if _, _, err := svc.SetRights(ctx, ben, wish.Slug, pages.Public); !errors.Is(err, pages.ErrWider) {
+	if _, _, err := c.svc.SetRights(c.ctx, c.ben, c.wish.Slug, pages.Public); !errors.Is(err, pages.ErrWider) {
 		t.Fatalf("widen subpage: %v", err)
 	}
+}
 
-	// Narrowing Geschenke to anna alone would lock ben out of his own
-	// Wunschliste: refused, nothing changes.
-	_, _, err = svc.SetRights(ctx, anna, gifts.Slug, pages.Rights{})
+// lockOut: narrowing Geschenke to Anna alone would lock Ben out of his own
+// Wunschliste: refused, nothing changes.
+func (c *rightsCase) lockOut(t *testing.T) {
+	t.Helper()
+	_, _, err := c.svc.SetRights(c.ctx, c.anna, c.gifts.Slug, pages.Rights{})
 	var locked *pages.LockedError
-	if !errors.As(err, &locked) || len(locked.Pages) != 1 || locked.Pages[0].ID != wish.ID {
+	if !errors.As(err, &locked) || len(locked.Pages) != 1 || locked.Pages[0].ID != c.wish.ID {
 		t.Fatalf("lock out owner: %v", err)
 	}
-	if audience(get(gifts.Slug)) != "anna,ben" {
+	if audience(c.get(t, c.gifts.Slug)) != "anna,ben" {
 		t.Fatal("refused narrowing stored")
 	}
+}
 
-	// Widening the parent leaves subpages as they are; narrowing it again
-	// narrows them, down the whole branch, in one go.
-	if _, ch, err := svc.SetRights(ctx, anna, gifts.Slug, pages.Rights{Readers: []string{ben.ID, mia.ID}}); err != nil || len(ch) != 0 {
+// narrowBranch: widening the parent leaves subpages as they are; narrowing
+// it again narrows them, down the whole branch, in one go.
+func (c *rightsCase) narrowBranch(t *testing.T) {
+	t.Helper()
+	if _, ch, err := c.svc.SetRights(c.ctx, c.anna, c.gifts.Slug, pages.Rights{Readers: []string{c.ben.ID, c.mia.ID}}); err != nil || len(ch) != 0 {
 		t.Fatalf("widen parent: %v %v", ch, err)
 	}
-	if _, _, err := svc.SetRights(ctx, ben, wish.Slug, pages.Rights{Readers: []string{anna.ID, mia.ID}, Writers: []string{anna.ID}}); err != nil {
+	if _, _, err := c.svc.SetRights(c.ctx, c.ben, c.wish.Slug, pages.Rights{Readers: []string{c.anna.ID, c.mia.ID}, Writers: []string{c.anna.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.SetRights(ctx, anna, ideas.Slug, pages.Rights{Writers: []string{ben.ID, mia.ID}}); err != nil {
+	if _, _, err := c.svc.SetRights(c.ctx, c.anna, c.idea.Slug, pages.Rights{Writers: []string{c.ben.ID, c.mia.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	_, ch, err := svc.SetRights(ctx, anna, gifts.Slug, pages.Rights{Readers: []string{ben.ID}})
+	_, ch, err := c.svc.SetRights(c.ctx, c.anna, c.gifts.Slug, pages.Rights{Readers: []string{c.ben.ID}})
 	if err != nil || len(ch) != 2 {
 		t.Fatalf("narrow branch: %v %v", ch, err)
 	}
-	if w := get(wish.Slug); audience(w) != "anna,ben" || !slices.Equal(w.Writers, []string{anna.ID}) {
+	if w := c.get(t, c.wish.Slug); audience(w) != "anna,ben" || !slices.Equal(w.Writers, []string{c.anna.ID}) {
 		t.Fatalf("wish narrowed: %+v", w)
 	}
-	if i := get(ideas.Slug); audience(i) != "anna,ben" || !slices.Equal(i.Writers, []string{ben.ID}) {
+	if i := c.get(t, c.idea.Slug); audience(i) != "anna,ben" || !slices.Equal(i.Writers, []string{c.ben.ID}) {
 		t.Fatalf("ideas narrowed: %+v", i)
 	}
+}
 
-	// Moving below a narrower page narrows the moved branch. Only the
-	// owner may; anyone who may edit can still move within the same rights.
-	open1, err := svc.Create(ctx, mia, "", "Offen", "", pages.Public)
+// moveBelow: moving below a narrower page narrows the moved branch. Only
+// the owner may; anyone who may edit can still move within the same rights.
+// A move that would lock an owner out is refused.
+func (c *rightsCase) moveBelow(t *testing.T) {
+	t.Helper()
+	open1, err := c.svc.Create(c.ctx, c.mia, "", "Offen", "", pages.Public)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Create(ctx, ben, open1.ID, "Offen Kind", "", pages.Public); err != nil {
+	if _, err := c.svc.Create(c.ctx, c.ben, open1.ID, "Offen Kind", "", pages.Public); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.Move(ctx, mia, open1.Slug, gifts.ID, ""); !errors.Is(err, pages.ErrPlace) {
+	var locked *pages.LockedError
+	if _, _, err := c.svc.Move(c.ctx, c.mia, open1.Slug, c.gifts.ID, ""); !errors.Is(err, pages.ErrPlace) {
 		t.Fatalf("mia moved below a page she cannot read: %v", err)
 	}
-	if _, _, err := svc.Move(ctx, ben, open1.Slug, gifts.ID, ""); !errors.As(err, &locked) {
+	if _, _, err := c.svc.Move(c.ctx, c.ben, open1.Slug, c.gifts.ID, ""); !errors.As(err, &locked) {
 		t.Fatalf("move locks mia out of her page: %v", err)
 	}
-	if _, _, err := svc.SetRights(ctx, anna, gifts.Slug, pages.Rights{Readers: []string{ben.ID, mia.ID}}); err != nil {
+	if _, _, err := c.svc.SetRights(c.ctx, c.anna, c.gifts.Slug, pages.Rights{Readers: []string{c.ben.ID, c.mia.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.Move(ctx, ben, open1.Slug, gifts.ID, ""); !errors.Is(err, pages.ErrManage) {
+	if _, _, err := c.svc.Move(c.ctx, c.ben, open1.Slug, c.gifts.ID, ""); !errors.Is(err, pages.ErrManage) {
 		t.Fatalf("writer narrowed by moving: %v", err)
 	}
-	moved, ch, err := svc.Move(ctx, mia, open1.Slug, gifts.ID, "")
-	if err != nil || len(ch) != 2 || moved.ParentID != gifts.ID {
+	moved, ch, err := c.svc.Move(c.ctx, c.mia, open1.Slug, c.gifts.ID, "")
+	if err != nil || len(ch) != 2 || moved.ParentID != c.gifts.ID {
 		t.Fatalf("move narrows: %v %v", ch, err)
 	}
 	for _, slug := range []string{"offen", "offen-kind"} {
-		if got := audience(get(slug)); got != "anna,ben,mia" {
+		if got := audience(c.get(t, slug)); got != "anna,ben,mia" {
 			t.Errorf("%s after move: %s", slug, got)
 		}
 	}
-	// A move that would lock an owner out is refused.
-	solo, err := svc.Create(ctx, anna, "", "Nur Anna", "", pages.Rights{})
+	solo, err := c.svc.Create(c.ctx, c.anna, "", "Nur Anna", "", pages.Rights{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.Move(ctx, anna, open1.Slug, solo.ID, ""); !errors.As(err, &locked) {
+	if _, _, err := c.svc.Move(c.ctx, c.anna, open1.Slug, solo.ID, ""); !errors.As(err, &locked) {
 		t.Fatalf("move locks out owners: %v", err)
 	}
-	if get(open1.Slug).ParentID != gifts.ID {
+	if c.get(t, open1.Slug).ParentID != c.gifts.ID {
 		t.Fatal("refused move stored")
 	}
 }

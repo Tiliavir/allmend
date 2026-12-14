@@ -10,7 +10,22 @@
   },
   "linter": {
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "complexity": {
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": {
+            "maxAllowedComplexity": 15
+          }
+        },
+        "useOptionalChain": "error"
+      },
+      "style": {
+        "noNestedTernary": "error"
+      },
+      "performance": {
+        "noAwaitInLoops": "error"
+      }
     }
   },
   "assist": {

@@ -23,7 +23,7 @@ func notFound(err error) error {
 	return err
 }
 
-func affected(res sql.Result, err error, none error) error {
+func affected(res sql.Result, err, none error) error {
 	if err != nil {
 		return err
 	}
@@ -57,7 +57,7 @@ func times(cr, up *time.Time, c, u string) error {
 
 // Bikes lists an owner's bikes by name.
 func (r *Velo) Bikes(ctx context.Context, owner string) ([]velo.Bike, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+bikeCols+` FROM velo_bikes WHERE owner_id = ? ORDER BY name COLLATE NOCASE`, owner)
+	rows, err := query(ctx, r.s.db, `SELECT `+bikeCols+` FROM velo_bikes WHERE owner_id = ? ORDER BY name COLLATE NOCASE`, owner)
 	if err != nil {
 		return nil, fmt.Errorf("store.Velo.Bikes: %w", err)
 	}
@@ -75,13 +75,13 @@ func (r *Velo) Bikes(ctx context.Context, owner string) ([]velo.Bike, error) {
 
 // Bike loads one bike of an owner.
 func (r *Velo) Bike(ctx context.Context, owner, id string) (velo.Bike, error) {
-	b, err := scanBike(r.s.db.QueryRowContext(ctx, `SELECT `+bikeCols+` FROM velo_bikes WHERE owner_id = ? AND id = ?`, owner, id))
+	b, err := scanBike(queryRow(ctx, r.s.db, `SELECT `+bikeCols+` FROM velo_bikes WHERE owner_id = ? AND id = ?`, owner, id))
 	return b, notFound(err)
 }
 
 // InsertBike stores a new bike.
 func (r *Velo) InsertBike(ctx context.Context, b velo.Bike) error {
-	_, err := r.s.db.ExecContext(ctx, `INSERT INTO velo_bikes (`+bikeCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := exec(ctx, r.s.db, `INSERT INTO velo_bikes (`+bikeCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		b.ID, b.OwnerID, b.Name, b.Brand, b.Model, b.Acquired, b.PurchaseCents, b.AccessoriesCents, b.Notes, b.Color, b.Version, fmtTime(b.CreatedAt), fmtTime(b.UpdatedAt))
 	return err
 }
@@ -96,7 +96,7 @@ func (r *Velo) UpdateBike(ctx context.Context, b velo.Bike, want int) error {
 // DeleteBike removes a bike without tours or repairs.
 func (r *Velo) DeleteBike(ctx context.Context, owner, id string) error {
 	var n int
-	if err := r.s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM velo_tours WHERE bike_id = ?) + (SELECT COUNT(*) FROM velo_repairs WHERE bike_id = ?)`, id, id).Scan(&n); err != nil {
+	if err := queryRow(ctx, r.s.db, `SELECT (SELECT COUNT(*) FROM velo_tours WHERE bike_id = ?) + (SELECT COUNT(*) FROM velo_repairs WHERE bike_id = ?)`, id, id).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
@@ -121,7 +121,7 @@ func scanTour(row interface{ Scan(...any) error }) (velo.Tour, error) {
 
 // Tours lists an owner's tours, newest first.
 func (r *Velo) Tours(ctx context.Context, owner string) ([]velo.Tour, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+tourCols+` FROM velo_tours WHERE owner_id = ? ORDER BY date DESC, created_at DESC`, owner)
+	rows, err := query(ctx, r.s.db, `SELECT `+tourCols+` FROM velo_tours WHERE owner_id = ? ORDER BY date DESC, created_at DESC`, owner)
 	if err != nil {
 		return nil, fmt.Errorf("store.Velo.Tours: %w", err)
 	}
@@ -139,7 +139,7 @@ func (r *Velo) Tours(ctx context.Context, owner string) ([]velo.Tour, error) {
 
 // Tour loads one tour of an owner.
 func (r *Velo) Tour(ctx context.Context, owner, id string) (velo.Tour, error) {
-	t, err := scanTour(r.s.db.QueryRowContext(ctx, `SELECT `+tourCols+` FROM velo_tours WHERE owner_id = ? AND id = ?`, owner, id))
+	t, err := scanTour(queryRow(ctx, r.s.db, `SELECT `+tourCols+` FROM velo_tours WHERE owner_id = ? AND id = ?`, owner, id))
 	return t, notFound(err)
 }
 
@@ -180,7 +180,7 @@ func scanRepair(row interface{ Scan(...any) error }) (velo.Repair, error) {
 
 // Repairs lists the repairs of one bike, newest first.
 func (r *Velo) Repairs(ctx context.Context, owner, bikeID string) ([]velo.Repair, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+repairCols+` FROM velo_repairs WHERE owner_id = ? AND bike_id = ? ORDER BY date DESC`, owner, bikeID)
+	rows, err := query(ctx, r.s.db, `SELECT `+repairCols+` FROM velo_repairs WHERE owner_id = ? AND bike_id = ? ORDER BY date DESC`, owner, bikeID)
 	if err != nil {
 		return nil, fmt.Errorf("store.Velo.Repairs: %w", err)
 	}
@@ -198,13 +198,13 @@ func (r *Velo) Repairs(ctx context.Context, owner, bikeID string) ([]velo.Repair
 
 // Repair loads one repair of an owner.
 func (r *Velo) Repair(ctx context.Context, owner, id string) (velo.Repair, error) {
-	x, err := scanRepair(r.s.db.QueryRowContext(ctx, `SELECT `+repairCols+` FROM velo_repairs WHERE owner_id = ? AND id = ?`, owner, id))
+	x, err := scanRepair(queryRow(ctx, r.s.db, `SELECT `+repairCols+` FROM velo_repairs WHERE owner_id = ? AND id = ?`, owner, id))
 	return x, notFound(err)
 }
 
 // InsertRepair stores a new repair.
 func (r *Velo) InsertRepair(ctx context.Context, x velo.Repair) error {
-	_, err := r.s.db.ExecContext(ctx, `INSERT INTO velo_repairs (`+repairCols2+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := exec(ctx, r.s.db, `INSERT INTO velo_repairs (`+repairCols2+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 		x.ID, x.OwnerID, x.BikeID, x.Date, x.CostCents, x.Title, x.Comment, nullF(x.OdometerKm), x.Version, fmtTime(x.CreatedAt), fmtTime(x.UpdatedAt))
 	return err
 }

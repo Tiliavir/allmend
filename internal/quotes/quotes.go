@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -139,7 +140,7 @@ func checkPrices(ps []finanzen.Price) ([]finanzen.Price, error) {
 			return nil, fmt.Errorf("%s: twice in the series", p.Date)
 		}
 		seen[p.Date] = true
-		if !(p.Close > 0) || p.Close > 1e9 {
+		if math.IsNaN(p.Close) || p.Close <= 0 || p.Close > 1e9 {
 			return nil, fmt.Errorf("%s: invalid close %v", p.Date, p.Close)
 		}
 	}
@@ -304,7 +305,7 @@ func ParseFrankfurter(body []byte, currency, base string) (finanzen.Rate, error)
 		return finanzen.Rate{}, fmt.Errorf("asked for %s, got base %q", currency, r.Base)
 	case !finanzen.ValidDate(r.Date):
 		return finanzen.Rate{}, fmt.Errorf("invalid date %q", r.Date)
-	case !ok || !(rate > 0) || rate > 1e6:
+	case !ok || math.IsNaN(rate) || rate <= 0 || rate > 1e6:
 		return finanzen.Rate{}, fmt.Errorf("no valid %s rate", base)
 	}
 	return finanzen.Rate{Currency: currency, Base: base, Date: r.Date, Rate: rate}, nil

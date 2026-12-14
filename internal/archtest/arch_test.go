@@ -43,20 +43,36 @@ func TestLayers(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, f := range deny {
-			if !strings.HasPrefix(f, "internal/") {
-				for _, d := range p.Imports {
-					if d == f || strings.HasPrefix(d, f+"/") {
-						t.Errorf("%s must not import %s", pkg, f)
-					}
-				}
-				continue
+			if strings.HasPrefix(f, "internal/") {
+				checkNoDep(t, pkg, f, deps)
+			} else {
+				checkNoImport(t, pkg, f, p.Imports)
 			}
-			target := mod + f
-			for d := range deps {
-				if d == target || strings.HasPrefix(d, strings.TrimSuffix(target, "/")+"/") {
-					t.Errorf("%s must not import %s (via %s)", pkg, f, d)
-				}
-			}
+		}
+	}
+}
+
+// within reports whether package path d is p or below it.
+func within(d, p string) bool {
+	return d == p || strings.HasPrefix(d, strings.TrimSuffix(p, "/")+"/")
+}
+
+// checkNoImport: pkg imports nothing of the external package f directly.
+func checkNoImport(t *testing.T, pkg, f string, imports []string) {
+	t.Helper()
+	for _, d := range imports {
+		if within(d, f) {
+			t.Errorf("%s must not import %s", pkg, f)
+		}
+	}
+}
+
+// checkNoDep: nothing of internal package f is among pkg's dependencies.
+func checkNoDep(t *testing.T, pkg, f string, deps map[string]bool) {
+	t.Helper()
+	for d := range deps {
+		if within(d, mod+f) {
+			t.Errorf("%s must not import %s (via %s)", pkg, f, d)
 		}
 	}
 }

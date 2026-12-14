@@ -158,8 +158,8 @@ func (s *Server) auth(h func(http.ResponseWriter, *http.Request, account.Account
 			http.Redirect(w, r, "/anmelden", http.StatusSeeOther)
 			return
 		}
-		if a.PasswordMustChange && r.URL.Path != "/konto" && r.URL.Path != "/konto/passwort" {
-			s.redirect(w, r, "/konto", "")
+		if a.PasswordMustChange && r.URL.Path != pathKonto && r.URL.Path != "/konto/passwort" {
+			s.redirect(w, r, pathKonto, "")
 			return
 		}
 		h(w, r, *a)
@@ -266,60 +266,83 @@ func CheckVendor(static fs.FS) error {
 func staticFiles(fsys fs.FS) http.Handler {
 	files := http.FileServerFS(fsys)
 	// computed on first use: routes are also built without files (tests)
-	etags := sync.OnceValue(func() map[string]string {
-		m := map[string]string{}
-		err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			b, err := fs.ReadFile(fsys, p)
-			if err != nil {
-				return err
-			}
-			sum := sha256.Sum256(b)
-			m[strings.TrimSuffix(p, ".gz")] = `"` + hex.EncodeToString(sum[:8]) + `"`
-			return nil
-		})
-		if err != nil { // embedded files: not expected; without ETags they are just sent in full
-			slog.Error("static etags", "err", err)
-		}
-		return m
-	})
+	assets := sync.OnceValue(func() map[string]asset { return staticAssets(fsys) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := r.URL.Path
-		if p == "" || strings.HasSuffix(p, "/") || strings.HasSuffix(p, ".gz") {
+		// Only the files found in fsys are served: no directories, no
+		// ".gz" names, nothing outside it.
+		a, ok := assets()[r.URL.Path]
+		if !ok {
 			http.NotFound(w, r)
 			return
 		}
-		if strings.HasSuffix(p, ".webmanifest") { // not in Go's built-in MIME table
+		if strings.HasSuffix(r.URL.Path, ".webmanifest") { // not in Go's built-in MIME table
 			w.Header().Set("Content-Type", "application/manifest+json")
 		}
 		w.Header().Set("Cache-Control", "no-cache")
-		if tag, ok := etags()[p]; ok {
-			w.Header().Set("ETag", tag)
-			if r.Header.Get("If-None-Match") == tag {
-				w.WriteHeader(http.StatusNotModified)
-				return
-			}
+		w.Header().Set("ETag", a.tag)
+		if r.Header.Get("If-None-Match") == a.tag {
+			w.WriteHeader(http.StatusNotModified)
+			return
 		}
-		if gz, err := fs.ReadFile(fsys, p+".gz"); err == nil {
-			if ct := mime.TypeByExtension(path.Ext(p)); ct != "" {
-				w.Header().Set("Content-Type", ct)
-			}
-			w.Header().Set("Vary", "Accept-Encoding")
-			if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-				w.Header().Set("Content-Encoding", "gzip")
-				_, _ = w.Write(gz) //nolint:gosec // our own embedded asset, not request data
-				return
-			}
-			zr, err := gzip.NewReader(bytes.NewReader(gz))
-			if err != nil {
-				http.Error(w, "broken asset", http.StatusInternalServerError)
-				return
-			}
-			_, _ = io.Copy(w, zr) //nolint:gosec // our own embedded asset, size known
+		if a.gzip {
+			serveGzip(w, r, fsys, a)
 			return
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+// asset is one file of ui/static: its name in the file system and the ETag
+// of its content.
+type asset struct {
+	file string // as stored, with ".gz" if gzipped
+	tag  string
+	gzip bool
+}
+
+// staticAssets maps every URL path of fsys to its asset; a gzipped file is
+// served under its name without ".gz".
+func staticAssets(fsys fs.FS) map[string]asset {
+	m := map[string]asset{}
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(b)
+		name, gz := strings.CutSuffix(p, ".gz")
+		m[name] = asset{file: p, tag: `"` + hex.EncodeToString(sum[:8]) + `"`, gzip: gz}
+		return nil
+	})
+	if err != nil { // embedded files: not expected
+		slog.Error("static assets", "err", err)
+	}
+	return m
+}
+
+// serveGzip sends a gzipped asset, unpacked if the client cannot take gzip.
+func serveGzip(w http.ResponseWriter, r *http.Request, fsys fs.FS, a asset) {
+	gz, err := fs.ReadFile(fsys, a.file)
+	if err != nil {
+		http.Error(w, "broken asset", http.StatusInternalServerError)
+		return
+	}
+	if ct := mime.TypeByExtension(path.Ext(strings.TrimSuffix(a.file, ".gz"))); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Vary", "Accept-Encoding")
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(gz)
+		return
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		http.Error(w, "broken asset", http.StatusInternalServerError)
+		return
+	}
+	_, _ = io.Copy(w, zr) //nolint:gosec // our own embedded asset, size known
 }

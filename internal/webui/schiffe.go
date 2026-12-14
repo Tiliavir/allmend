@@ -127,7 +127,7 @@ func (s *Server) schiffeChallenge(w http.ResponseWriter, r *http.Request, a acco
 		return
 	}
 	s.hub.publish(g.ID, g.Version)
-	s.redirect(w, r, "/schiffe/"+g.ID, "Spiel angelegt. Stell deine Flotte auf.")
+	s.redirect(w, r, pathGame+g.ID, "Spiel angelegt. Stell deine Flotte auf.")
 }
 
 // ── board view ────────────────────────────────────────
@@ -191,60 +191,73 @@ func makeBoard(g schiffe.Game, owner string, showShips, shootable bool) board {
 	for x := range n {
 		b.Cols = append(b.Cols, string(rune('A'+x)))
 	}
-	shots := map[[2]int]schiffe.Result{}
-	for _, sh := range g.ShotsAt(owner) {
-		shots[[2]int{sh.X, sh.Y}] = sh.Result
-	}
-	sunk := map[[2]int]bool{}
-	for _, sh := range g.SunkShips(owner) {
-		for _, c := range sh.Cells() {
-			sunk[c] = true
-		}
-	}
-	ships := map[[2]int]bool{}
-	if showShips {
-		for _, sh := range g.FleetOf(owner) {
-			for _, c := range sh.Cells() {
-				ships[c] = true
-			}
-		}
-	}
-	blocked := g.Blocked(owner)
-	mines := map[[2]int]bool{}
-	if showShips {
-		for _, m := range g.MinesOf(owner) {
-			mines[m] = true
-		}
-	}
+	st := boardStateOf(g, owner, showShips)
 	for y := range n {
 		row := boardRow{Label: strconv.Itoa(y + 1)}
 		for x := range n {
-			c := [2]int{x, y}
-			k := cell{X: x, Y: y, Coord: schiffe.Coord(x, y), Class: "empty", Label: "offen"}
-			res, shot := shots[c]
-			switch {
-			case sunk[c]:
-				k.Class, k.Label = "sunk", "versenkt"
-			case shot && res == schiffe.Mine:
-				k.Class, k.Label = "boom", "Seemine explodiert"
-			case shot && res != schiffe.Miss:
-				k.Class, k.Label = "hit", "Treffer"
-			case shot:
-				k.Class, k.Label = "miss", "Wasser"
-			case blocked[c]:
-				k.Class, k.Label = "blocked", "Wasser (neben versenktem Schiff)"
-			case ships[c]:
-				k.Class, k.Label = "ship", "Schiff"
-			case mines[c]:
-				k.Class, k.Label = "mine", "Seemine"
-			default:
-				k.Open = shootable
-			}
-			row.Cells = append(row.Cells, k)
+			row.Cells = append(row.Cells, st.cell(x, y, shootable))
 		}
 		b.Rows = append(b.Rows, row)
 	}
 	return b
+}
+
+// boardState is what a board shows per cell.
+type boardState struct {
+	shots         map[[2]int]schiffe.Result
+	sunk, blocked map[[2]int]bool
+	ships, mines  map[[2]int]bool // only with the fleet shown
+}
+
+func boardStateOf(g schiffe.Game, owner string, showShips bool) boardState {
+	st := boardState{shots: map[[2]int]schiffe.Result{}, sunk: cellSet(g.SunkShips(owner)), blocked: g.Blocked(owner),
+		ships: map[[2]int]bool{}, mines: map[[2]int]bool{}}
+	for _, sh := range g.ShotsAt(owner) {
+		st.shots[[2]int{sh.X, sh.Y}] = sh.Result
+	}
+	if showShips {
+		st.ships = cellSet(g.FleetOf(owner))
+		for _, m := range g.MinesOf(owner) {
+			st.mines[m] = true
+		}
+	}
+	return st
+}
+
+// cellSet are the cells of the ships.
+func cellSet(ships []schiffe.Ship) map[[2]int]bool {
+	m := map[[2]int]bool{}
+	for _, sh := range ships {
+		for _, c := range sh.Cells() {
+			m[c] = true
+		}
+	}
+	return m
+}
+
+func (st boardState) cell(x, y int, shootable bool) cell {
+	c := [2]int{x, y}
+	k := cell{X: x, Y: y, Coord: schiffe.Coord(x, y), Class: "empty", Label: "offen"}
+	res, shot := st.shots[c]
+	switch {
+	case st.sunk[c]:
+		k.Class, k.Label = "sunk", "versenkt"
+	case shot && res == schiffe.Mine:
+		k.Class, k.Label = "boom", "Seemine explodiert"
+	case shot && res != schiffe.Miss:
+		k.Class, k.Label = "hit", "Treffer"
+	case shot:
+		k.Class, k.Label = "miss", "Wasser"
+	case st.blocked[c]:
+		k.Class, k.Label = "blocked", "Wasser (neben versenktem Schiff)"
+	case st.ships[c]:
+		k.Class, k.Label = "ship", "Schiff"
+	case st.mines[c]:
+		k.Class, k.Label = "mine", "Seemine"
+	default:
+		k.Open = shootable
+	}
+	return k
 }
 
 func (s *Server) schiffeGame(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -282,37 +295,47 @@ func (s *Server) renderGame(w http.ResponseWriter, r *http.Request, a account.Ac
 		}
 	}
 	if g.Status == schiffe.Setup && !v.Placed {
-		if proposal == nil {
-			ships, mines := schiffe.Proposal(g.Variant, g.Touching)
-			proposal = &setup{ships, mines}
-		}
-		for _, sh := range proposal.Ships {
-			v.Proposal = append(v.Proposal, shipField{Name: schiffe.ShipNames[sh.Size], Start: schiffe.Coord(sh.X, sh.Y), Size: sh.Size, Horizontal: sh.Horizontal})
-		}
-		for _, m := range proposal.Mines {
-			v.ProposalMines = append(v.ProposalMines, schiffe.Coord(m[0], m[1]))
-		}
-		v.Own = makeBoard(schiffe.Game{Variant: g.Variant, PlayerA: a.ID, FleetA: proposal.Ships, MinesA: proposal.Mines}, a.ID, true, false)
+		v.showSetup(g, a.ID, proposal)
 	} else {
-		v.Shots = g.ShotsPerTurn(a.ID)
-		if v.Mines && v.MyTurn {
-			v.Gunners = gunners(g, a.ID)
-		}
-		v.Own = makeBoard(g, a.ID, true, false)
-		// After the game both fleets are revealed.
-		v.Target = makeBoard(g, opp, g.Status == schiffe.Finished, v.MyTurn)
-		for i := len(g.Shots) - 1; i >= 0 && len(v.LastShots) < 5; i-- {
-			sh := g.Shots[i]
-			who := "Du"
-			if sh.Shooter != a.ID {
-				who = names[sh.Shooter]
-			}
-			v.LastShots = append(v.LastShots, fmt.Sprintf("%s: %s – %s", who, schiffe.Coord(sh.X, sh.Y), shotText(g, sh)))
-		}
+		v.showPlay(g, a.ID, opp, names)
 	}
 	p := Page{Title: "Schiffe versenken", Module: account.Schiffe, Error: errMsg, Data: v,
 		Scripts: []Script{{Src: "/static/schiffe.js", Module: true}}}
 	s.render(w, r, status, "schiffe/game", p)
+}
+
+// showSetup shows the setup form with proposal, or a new one.
+func (v *gameView) showSetup(g schiffe.Game, me string, proposal *setup) {
+	if proposal == nil {
+		ships, mines := schiffe.Proposal(g.Variant, g.Touching)
+		proposal = &setup{ships, mines}
+	}
+	for _, sh := range proposal.Ships {
+		v.Proposal = append(v.Proposal, shipField{Name: schiffe.ShipNames[sh.Size], Start: schiffe.Coord(sh.X, sh.Y), Size: sh.Size, Horizontal: sh.Horizontal})
+	}
+	for _, m := range proposal.Mines {
+		v.ProposalMines = append(v.ProposalMines, schiffe.Coord(m[0], m[1]))
+	}
+	v.Own = makeBoard(schiffe.Game{Variant: g.Variant, PlayerA: me, FleetA: proposal.Ships, MinesA: proposal.Mines}, me, true, false)
+}
+
+// showPlay shows both boards and the last five shots.
+func (v *gameView) showPlay(g schiffe.Game, me, opp string, names map[string]string) {
+	v.Shots = g.ShotsPerTurn(me)
+	if v.Mines && v.MyTurn {
+		v.Gunners = gunners(g, me)
+	}
+	v.Own = makeBoard(g, me, true, false)
+	// After the game both fleets are revealed.
+	v.Target = makeBoard(g, opp, g.Status == schiffe.Finished, v.MyTurn)
+	for i := len(g.Shots) - 1; i >= 0 && len(v.LastShots) < 5; i-- {
+		sh := g.Shots[i]
+		who := "Du"
+		if sh.Shooter != me {
+			who = names[sh.Shooter]
+		}
+		v.LastShots = append(v.LastShots, fmt.Sprintf("%s: %s – %s", who, schiffe.Coord(sh.X, sh.Y), shotText(g, sh)))
+	}
 }
 
 // shotText describes a shot's result; a mine names the ship it sank.
@@ -418,7 +441,7 @@ func (s *Server) schiffePlace(w http.ResponseWriter, r *http.Request, a account.
 		return
 	}
 	s.hub.publish(id, g.Version)
-	s.redirect(w, r, "/schiffe/"+id, "Flotte aufgestellt.")
+	s.redirect(w, r, pathGame+id, "Flotte aufgestellt.")
 }
 
 func (s *Server) schiffeFire(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -473,7 +496,7 @@ func (s *Server) schiffeFire(w http.ResponseWriter, r *http.Request, a account.A
 	case g.Status == schiffe.Finished:
 		msg += " – das war dein letztes Schiff, verloren."
 	}
-	s.redirect(w, r, "/schiffe/"+id, msg)
+	s.redirect(w, r, pathGame+id, msg)
 }
 
 // schiffeEvents streams "update" events with the new game version.

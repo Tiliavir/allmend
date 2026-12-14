@@ -1,7 +1,7 @@
 {{define "content"}}
 {{$a := .Data.Target}}
 <div class="page-title"><h1>{{$a.DisplayName}}</h1><a class="button secondary" href="/verwaltung/konten">Zurück</a></div>
-{{if .Data.OneTime}}<section class="card" role="status">
+{{if .Data.OneTime}}<section class="card">
 <h2>Einmal-Passwort</h2>
 <p>Gib es {{$a.DisplayName}} weiter. Es wird nur jetzt angezeigt und muss bei der ersten Anmeldung geändert werden.</p>
 <p class="secret">{{.Data.OneTime}}</p>

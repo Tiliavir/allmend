@@ -73,6 +73,22 @@ func newGame(v Variant) *Game {
 	return g
 }
 
+// sinkTurn lets b miss at the fresh cell next (if it is b's turn) and a fire
+// at c; it returns the next fresh cell for b.
+func sinkTurn(t *testing.T, g *Game, c [2]int, next int) int {
+	t.Helper()
+	if g.Turn == "b" {
+		if _, err := g.Fire("b", [][2]int{{next % 10, next / 10}}, NoShip, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		next--
+	}
+	if _, err := g.Fire("a", [][2]int{c}, NoShip, time.Now()); err != nil {
+		t.Fatalf("fire %v: %v", c, err)
+	}
+	return next
+}
+
 func TestClassicTurnsAndWin(t *testing.T) {
 	t.Parallel()
 	g := newGame(Classic)
@@ -95,20 +111,8 @@ func TestClassicTurnsAndWin(t *testing.T) {
 	next := 98 // J10 was shot above
 	for _, sh := range fleet() {
 		for _, c := range sh.Cells() {
-			if c == [2]int{0, 0} {
-				continue
-			}
-			if g.Status == Finished {
-				break
-			}
-			if g.Turn == "b" {
-				if _, err := g.Fire("b", [][2]int{{next % 10, next / 10}}, NoShip, time.Now()); err != nil {
-					t.Fatal(err)
-				}
-				next--
-			}
-			if _, err := g.Fire("a", [][2]int{c}, NoShip, time.Now()); err != nil {
-				t.Fatalf("fire %v: %v", c, err)
+			if c != [2]int{0, 0} && g.Status != Finished {
+				next = sinkTurn(t, g, c, next)
 			}
 		}
 	}

@@ -83,6 +83,16 @@ func finSeed(t *testing.T, e *env, admin *http.Client) map[string]string {
 	}
 }
 
+// wantAll reports each of wants that body (the page what) lacks.
+func wantAll(t *testing.T, what, body string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(body, w) {
+			t.Errorf("%s lacks %q", what, w)
+		}
+	}
+}
+
 func TestFinanzen(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -93,40 +103,53 @@ func TestFinanzen(t *testing.T) {
 	secs, _ := e.st.Finanzen().Securities(ctx, aid)
 	firma, etf := secs[0], secs[1]
 
+	c := &finCase{e: e, ctx: ctx, admin: admin, aid: aid, firma: firma, etf: etf}
+	c.views(t)
+	c.badInput(t)
+	txs := c.inUse(t)
+	c.archive(t)
+	c.private(t, txs)
+}
+
+// finCase is the setting of TestFinanzen: the admin's seeded Finanzen.
+type finCase struct {
+	e          *env
+	ctx        context.Context
+	admin      *http.Client
+	aid        string
+	firma, etf finanzen.Security
+}
+
+// views: overview, detail, years and a manual risk class.
+func (c *finCase) views(t *testing.T) {
+	t.Helper()
 	// Overview: values, conversion and gain.
-	_, body := e.get(admin, "/finanzen")
-	for _, want := range []string{"Girokonto", "Säule 3a", "Kein Wechselkurs CHF → EUR", "Wertpapiere", "HTTP 500"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("overview lacks %q", want)
-		}
-	}
+	_, body := c.e.get(c.admin, "/finanzen")
+	wantAll(t, "overview", body, "Girokonto", "Säule 3a", "Kein Wechselkurs CHF → EUR", "Wertpapiere", "HTTP 500")
 	// Average cost: 10 × 100 + 5 = 1005, 4 sold at 120 → realised 480 − 402 = 78.
-	_, body = e.get(admin, "/finanzen/wertpapiere/"+etf.ID)
-	for _, want := range []string{"78,00 EUR", "603,00 EUR", "Technologie", "62,5 %", "12,30 EUR"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("detail lacks %q", want)
-		}
-	}
+	_, body = c.e.get(c.admin, "/finanzen/wertpapiere/"+c.etf.ID)
+	wantAll(t, "detail", body, "78,00 EUR", "603,00 EUR", "Technologie", "62,5 %", "12,30 EUR")
 	// Years keep their currency; the chart needs a rate for mixed ones.
-	_, body = e.get(admin, "/finanzen/verlauf")
-	for _, want := range []string{"<td>CHF</td>", "Kein Wechselkurs CHF → EUR (betroffene Jahre"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("years lack %q", want)
-		}
-	}
-	_, body = e.get(admin, "/finanzen/wertpapiere/"+firma.ID)
+	_, body = c.e.get(c.admin, "/finanzen/verlauf")
+	wantAll(t, "years", body, "<td>CHF</td>", "Kein Wechselkurs CHF → EUR (betroffene Jahre")
+	_, body = c.e.get(c.admin, "/finanzen/wertpapiere/"+c.firma.ID)
 	if !strings.Contains(body, "6 / 7") || !strings.Contains(body, "manuell") {
 		t.Error("manual risk class not shown")
 	}
 
+}
+
+// badInput: unexpected input is rejected, nothing is stored.
+func (c *finCase) badInput(t *testing.T) {
+	t.Helper()
 	// Unexpected input is rejected, nothing is stored.
 	bad := []struct {
 		path string
 		form url.Values
 	}{
-		{"/finanzen/wertpapiere/" + etf.ID + "/transaktionen", url.Values{"date": {"2025-07-01"}, "type": {"sell"}, "quantity": {"7"}, "price": {"1"}}},
-		{"/finanzen/wertpapiere/" + etf.ID + "/transaktionen", url.Values{"date": {"2025-07-01"}, "type": {"buy"}, "quantity": {"1e3"}, "price": {"1"}}},
-		{"/finanzen/wertpapiere/" + etf.ID + "/transaktionen", url.Values{"date": {"2025-02-30"}, "type": {"buy"}, "quantity": {"1"}, "price": {"1"}}},
+		{"/finanzen/wertpapiere/" + c.etf.ID + "/transaktionen", url.Values{"date": {"2025-07-01"}, "type": {"sell"}, "quantity": {"7"}, "price": {"1"}}},
+		{"/finanzen/wertpapiere/" + c.etf.ID + "/transaktionen", url.Values{"date": {"2025-07-01"}, "type": {"buy"}, "quantity": {"1e3"}, "price": {"1"}}},
+		{"/finanzen/wertpapiere/" + c.etf.ID + "/transaktionen", url.Values{"date": {"2025-02-30"}, "type": {"buy"}, "quantity": {"1"}, "price": {"1"}}},
 		{"/finanzen/anlagen", url.Values{"name": {"X"}, "kind": {"aktie"}, "currency": {"EUR"}, "value": {"1"}}},
 		{"/finanzen/anlagen", url.Values{"name": {"X"}, "kind": {"konto"}, "currency": {"EURO"}, "value": {"1"}}},
 		{"/finanzen/anlagen", url.Values{"name": {"X"}, "kind": {"konto"}, "currency": {"EUR"}, "value": {"-5"}}},
@@ -135,60 +158,76 @@ func TestFinanzen(t *testing.T) {
 		{"/finanzen/wertpapiere", url.Values{"name": {"X"}, "kind": {"etf"}, "currency": {"EUR"}, "w_sector": {"nur Text"}}},
 		{"/finanzen/verlauf", url.Values{"year": {"2024"}}},
 		{"/finanzen/verlauf", url.Values{"year": {"2022"}, "currency": {"EURO"}}},
-		{"/finanzen/wertpapiere/" + etf.ID + "/dividenden", url.Values{"date": {"2025-09-02"}, "amount": {"1"}}},
+		{"/finanzen/wertpapiere/" + c.etf.ID + "/dividenden", url.Values{"date": {"2025-09-02"}, "amount": {"1"}}},
 	}
 	for i, b := range bad {
-		if r := e.post(admin, b.path, b.form); r.StatusCode != http.StatusUnprocessableEntity {
+		if r := c.e.post(c.admin, b.path, b.form); r.StatusCode != http.StatusUnprocessableEntity {
 			t.Errorf("bad input %d: %d", i, r.StatusCode)
 		}
 	}
+}
+
+// inUse: a buy a sell needs and a security with transactions stay; it returns the transactions.
+func (c *finCase) inUse(t *testing.T) []finanzen.Transaction {
+	t.Helper()
 	// Deleting the buy would leave the sell uncovered.
-	txs, _ := e.st.Finanzen().Transactions(ctx, aid)
-	e.post(admin, "/finanzen/transaktionen/"+txs[0].ID+"/loeschen", url.Values{"confirm": {"1"}})
-	if after, _ := e.st.Finanzen().Transactions(ctx, aid); len(after) != len(txs) {
+	txs, _ := c.e.st.Finanzen().Transactions(c.ctx, c.aid)
+	c.e.post(c.admin, "/finanzen/transaktionen/"+txs[0].ID+"/loeschen", url.Values{"confirm": {"1"}})
+	if after, _ := c.e.st.Finanzen().Transactions(c.ctx, c.aid); len(after) != len(txs) {
 		t.Error("buy deleted although a sell needs it")
 	}
-	if r := e.post(admin, "/finanzen/wertpapiere/"+etf.ID+"/loeschen", url.Values{"confirm": {"1"}}); r.StatusCode != http.StatusSeeOther {
+	if r := c.e.post(c.admin, "/finanzen/wertpapiere/"+c.etf.ID+"/loeschen", url.Values{"confirm": {"1"}}); r.StatusCode != http.StatusSeeOther {
 		t.Errorf("delete in use: %d", r.StatusCode)
 	}
-	if _, err := e.st.Finanzen().Security(ctx, aid, etf.ID); err != nil {
+	if _, err := c.e.st.Finanzen().Security(c.ctx, c.aid, c.etf.ID); err != nil {
 		t.Error("security with transactions was deleted")
 	}
 
+	return txs
+}
+
+// archive: an archived security leaves the overview and the price refresh.
+func (c *finCase) archive(t *testing.T) {
+	t.Helper()
 	// Archive: out of the overview, back again.
-	e.post(admin, "/finanzen/wertpapiere/"+firma.ID+"/archiv", url.Values{"archived": {"1"}})
-	if s, _ := e.st.Finanzen().Security(ctx, aid, firma.ID); !s.Archived || s.ArchivedAt == "" {
+	c.e.post(c.admin, "/finanzen/wertpapiere/"+c.firma.ID+"/archiv", url.Values{"archived": {"1"}})
+	if s, _ := c.e.st.Finanzen().Security(c.ctx, c.aid, c.firma.ID); !s.Archived || s.ArchivedAt == "" {
 		t.Error("not archived")
 	}
-	if syms, _ := e.st.Finanzen().Symbols(ctx); len(syms) != 1 {
+	if syms, _ := c.e.st.Finanzen().Symbols(c.ctx); len(syms) != 1 {
 		t.Errorf("archived symbol still fetched: %v", syms)
 	}
 
+}
+
+// private: another account with the module sees nothing of it.
+func (c *finCase) private(t *testing.T, txs []finanzen.Transaction) {
+	t.Helper()
 	// Private: another account with the module sees nothing of it.
-	e.post(admin, "/verwaltung/konten", url.Values{"email": {"kim@example.org"}, "module": {"finanzen"}})
-	adminAcc, _ := e.st.Accounts().ByEmail(ctx, adminEmail)
-	kimAcc, _ := e.st.Accounts().ByEmail(ctx, "kim@example.org")
-	pw, _ := e.accounts.ResetPassword(ctx, adminAcc, kimAcc.ID)
-	kim := e.client()
-	e.post(kim, "/anmelden", url.Values{"email": {"kim@example.org"}, "password": {pw}})
-	e.post(kim, "/konto/passwort", url.Values{"next": {"ein-langes-passwort"}})
-	if r, body := e.get(kim, "/finanzen"); r.StatusCode != 200 || strings.Contains(body, "Girokonto") {
+	c.e.post(c.admin, "/verwaltung/konten", url.Values{"email": {"kim@example.org"}, "module": {"finanzen"}})
+	adminAcc, _ := c.e.st.Accounts().ByEmail(c.ctx, adminEmail)
+	kimAcc, _ := c.e.st.Accounts().ByEmail(c.ctx, "kim@example.org")
+	pw, _ := c.e.accounts.ResetPassword(c.ctx, adminAcc, kimAcc.ID)
+	kim := c.e.client()
+	c.e.post(kim, "/anmelden", url.Values{"email": {"kim@example.org"}, "password": {pw}})
+	c.e.post(kim, "/konto/passwort", url.Values{"next": {"ein-langes-passwort"}})
+	if r, body := c.e.get(kim, "/finanzen"); r.StatusCode != 200 || strings.Contains(body, "Girokonto") {
 		t.Errorf("kim overview: %d", r.StatusCode)
 	} else if strings.Contains(body, `id="kurse"`) || strings.Contains(body, "XYZ") {
 		t.Error("kim sees the price refresh log (names all accounts' symbols)")
 	}
-	if _, body := e.get(admin, "/finanzen"); !strings.Contains(body, "XYZ: HTTP 500") {
+	if _, body := c.e.get(c.admin, "/finanzen"); !strings.Contains(body, "XYZ: HTTP 500") {
 		t.Error("admin does not see the price refresh log")
 	}
-	for _, p := range []string{"/finanzen/wertpapiere/" + etf.ID, "/finanzen/transaktionen/" + txs[0].ID, "/finanzen/verlauf/2024"} {
-		if r, _ := e.get(kim, p); r.StatusCode != http.StatusNotFound {
+	for _, p := range []string{"/finanzen/wertpapiere/" + c.etf.ID, "/finanzen/transaktionen/" + txs[0].ID, "/finanzen/verlauf/2024"} {
+		if r, _ := c.e.get(kim, p); r.StatusCode != http.StatusNotFound {
 			t.Errorf("kim %s: %d", p, r.StatusCode)
 		}
 	}
-	if r := e.post(kim, "/finanzen/wertpapiere/"+etf.ID+"/transaktionen", url.Values{"date": {"2025-07-01"}, "type": {"buy"}, "quantity": {"1"}, "price": {"1"}}); r.StatusCode != http.StatusNotFound {
+	if r := c.e.post(kim, "/finanzen/wertpapiere/"+c.etf.ID+"/transaktionen", url.Values{"date": {"2025-07-01"}, "type": {"buy"}, "quantity": {"1"}, "price": {"1"}}); r.StatusCode != http.StatusNotFound {
 		t.Errorf("kim buys on admin's security: %d", r.StatusCode)
 	}
-	if r := e.post(kim, "/finanzen/kurse", nil); r.StatusCode != http.StatusForbidden {
+	if r := c.e.post(kim, "/finanzen/kurse", nil); r.StatusCode != http.StatusForbidden {
 		t.Errorf("kim refresh: %d", r.StatusCode)
 	}
 }

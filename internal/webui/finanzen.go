@@ -57,11 +57,17 @@ func (s *Server) finanzenRoutes(mux *http.ServeMux) {
 
 var chartScripts = []Script{{Src: "/static/vendor/chart.umd.min.js"}, {Src: "/static/finanzen.js", Module: true}}
 
-func (s *Server) finPage(w http.ResponseWriter, r *http.Request, status int, name, title, errMsg string, d any, charts bool) {
-	p := Page{Title: title, Module: account.Finanzen, Error: errMsg, Data: d}
-	if charts {
-		p.Scripts = chartScripts
+// finCharts are the chart scripts if the page shows a chart.
+func finCharts(on bool) []Script {
+	if on {
+		return chartScripts
 	}
+	return nil
+}
+
+// finPage renders template finanzen/name with p in the Finanzen module.
+func (s *Server) finPage(w http.ResponseWriter, r *http.Request, status int, name string, p Page) {
+	p.Module = account.Finanzen
 	s.render(w, r, status, "finanzen/"+name, p)
 }
 
@@ -154,7 +160,7 @@ func (s *Server) finOverview(w http.ResponseWriter, r *http.Request, a account.A
 			return
 		}
 	}
-	s.finPage(w, r, http.StatusOK, "overview", "Finanzen", "", d, false)
+	s.finPage(w, r, http.StatusOK, "overview", Page{Title: "Finanzen", Data: d})
 }
 
 func (s *Server) finRefresh(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -163,10 +169,10 @@ func (s *Server) finRefresh(w http.ResponseWriter, r *http.Request, a account.Ac
 		return
 	}
 	if !s.FinRefresh() {
-		s.redirect(w, r, "/finanzen", "Die Kurse werden gerade schon geladen.")
+		s.redirect(w, r, pathFinanzen, "Die Kurse werden gerade schon geladen.")
 		return
 	}
-	s.redirect(w, r, "/finanzen", "Kurse werden geladen. Das Ergebnis steht in etwa einer Minute unten auf dieser Seite.")
+	s.redirect(w, r, pathFinanzen, "Kurse werden geladen. Das Ergebnis steht in etwa einer Minute unten auf dieser Seite.")
 }
 
 // ── assets ────────────────────────────────────────────
@@ -179,9 +185,9 @@ type finAssetData struct {
 func (s *Server) finAssetForm(w http.ResponseWriter, r *http.Request, status int, as finanzen.Asset, errMsg string) {
 	title := "Neue Anlage"
 	if as.ID != "" {
-		title = as.Name + " bearbeiten"
+		title = editTitle(as.Name)
 	}
-	s.finPage(w, r, status, "asset_form", title, errMsg, finAssetData{Asset: as, Kinds: finanzen.AssetKinds}, false)
+	s.finPage(w, r, status, "asset_form", Page{Title: title, Error: errMsg, Data: finAssetData{Asset: as, Kinds: finanzen.AssetKinds}})
 }
 
 func (s *Server) finAssetNew(w http.ResponseWriter, r *http.Request, _ account.Account) {
@@ -228,7 +234,7 @@ func (s *Server) finAssetSave(w http.ResponseWriter, r *http.Request, a account.
 	case err != nil:
 		s.finErr(w, r, err)
 	default:
-		s.redirect(w, r, "/finanzen", "Anlage gespeichert.")
+		s.redirect(w, r, pathFinanzen, "Anlage gespeichert.")
 	}
 }
 
@@ -241,7 +247,7 @@ func (s *Server) finAssetDelete(w http.ResponseWriter, r *http.Request, a accoun
 		s.finErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/finanzen", "Anlage gelöscht.")
+	s.redirect(w, r, pathFinanzen, "Anlage gelöscht.")
 }
 
 // ── securities ────────────────────────────────────────
@@ -267,7 +273,7 @@ func (s *Server) finSecurities(w http.ResponseWriter, r *http.Request, a account
 	if archived {
 		title = "Archivierte Wertpapiere"
 	}
-	s.finPage(w, r, http.StatusOK, "securities", title, "", finSecuritiesData{Securities: list, Archived: archived, Base: s.BaseCurrency}, false)
+	s.finPage(w, r, http.StatusOK, "securities", Page{Title: title, Data: finSecuritiesData{Securities: list, Archived: archived, Base: s.BaseCurrency}})
 }
 
 type finDetailData struct {
@@ -303,7 +309,7 @@ func (s *Server) finSecurity(w http.ResponseWriter, r *http.Request, a account.A
 		data.Chart = map[string]any{"type": "line", "labels": labels, "unit": d.Currency,
 			"series": []map[string]any{{"label": "Schlusskurs", "data": vals}}}
 	}
-	s.finPage(w, r, http.StatusOK, "security", d.Name, "", data, charts)
+	s.finPage(w, r, http.StatusOK, "security", Page{Title: d.Name, Data: data, Scripts: finCharts(charts)})
 }
 
 type finSecurityForm struct {
@@ -319,10 +325,9 @@ func (s *Server) finSecurityForm(w http.ResponseWriter, r *http.Request, status 
 	}
 	title := "Neues Wertpapier"
 	if sec.ID != "" {
-		title = sec.Name + " bearbeiten"
+		title = editTitle(sec.Name)
 	}
-	s.finPage(w, r, status, "security_form", title, errMsg,
-		finSecurityForm{Security: sec, Kinds: finanzen.SecurityKinds, Dims: finanzen.Dimensions, Weights: weights}, false)
+	s.finPage(w, r, status, "security_form", Page{Title: title, Error: errMsg, Data: finSecurityForm{Security: sec, Kinds: finanzen.SecurityKinds, Dims: finanzen.Dimensions, Weights: weights}})
 }
 
 func (s *Server) finSecurityNew(w http.ResponseWriter, r *http.Request, _ account.Account) {
@@ -370,7 +375,7 @@ func (s *Server) finSecuritySave(w http.ResponseWriter, r *http.Request, a accou
 	case err != nil:
 		s.finErr(w, r, err)
 	default:
-		s.redirect(w, r, "/finanzen/wertpapiere/"+saved.ID, "Wertpapier gespeichert.")
+		s.redirect(w, r, pathSecurity+saved.ID, "Wertpapier gespeichert.")
 	}
 }
 
@@ -414,13 +419,13 @@ func (s *Server) finSecurityArchive(w http.ResponseWriter, r *http.Request, a ac
 	err := s.Finanzen.SetArchived(r.Context(), a, id, v == "1", s.today())
 	switch {
 	case finProblems(err) != "":
-		s.redirect(w, r, "/finanzen/wertpapiere/"+id, finProblems(err))
+		s.redirect(w, r, pathSecurity+id, finProblems(err))
 	case err != nil:
 		s.finErr(w, r, err)
 	case v == "1":
-		s.redirect(w, r, "/finanzen/wertpapiere/"+id, "Wertpapier archiviert.")
+		s.redirect(w, r, pathSecurity+id, "Wertpapier archiviert.")
 	default:
-		s.redirect(w, r, "/finanzen/wertpapiere/"+id, "Wertpapier wieder aktiv.")
+		s.redirect(w, r, pathSecurity+id, "Wertpapier wieder aktiv.")
 	}
 }
 
@@ -433,7 +438,7 @@ func (s *Server) finSecurityDelete(w http.ResponseWriter, r *http.Request, a acc
 	err := s.Finanzen.DeleteSecurity(r.Context(), a, id)
 	switch {
 	case errors.Is(err, finanzen.ErrInUse):
-		s.redirect(w, r, "/finanzen/wertpapiere/"+id, "Löschen geht nur ohne Transaktionen und Dividenden. Archiviere das Wertpapier stattdessen.")
+		s.redirect(w, r, pathSecurity+id, "Löschen geht nur ohne Transaktionen und Dividenden. Archiviere das Wertpapier stattdessen.")
 	case err != nil:
 		s.finErr(w, r, err)
 	default:
@@ -461,7 +466,7 @@ func (s *Server) finTxForm(w http.ResponseWriter, r *http.Request, a account.Acc
 	case t.Type == finanzen.Sell:
 		title = "Verkauf erfassen"
 	}
-	s.finPage(w, r, status, "tx_form", title, errMsg, finTxData{Security: sec, Tx: t}, false)
+	s.finPage(w, r, status, "tx_form", Page{Title: title, Error: errMsg, Data: finTxData{Security: sec, Tx: t}})
 }
 
 func (s *Server) finTxNew(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -506,7 +511,7 @@ func (s *Server) finTxSave(w http.ResponseWriter, r *http.Request, a account.Acc
 	case err != nil:
 		s.finErr(w, r, err)
 	default:
-		s.redirect(w, r, "/finanzen/wertpapiere/"+t.SecurityID, "Transaktion gespeichert.")
+		s.redirect(w, r, pathSecurity+t.SecurityID, "Transaktion gespeichert.")
 	}
 }
 
@@ -518,11 +523,11 @@ func (s *Server) finTxDelete(w http.ResponseWriter, r *http.Request, a account.A
 	t, err := s.Finanzen.DeleteTransaction(r.Context(), a, r.PathValue("tid"))
 	switch {
 	case finProblems(err) != "":
-		s.redirect(w, r, "/finanzen/wertpapiere/"+t.SecurityID, "Nicht gelöscht: "+finProblems(err))
+		s.redirect(w, r, pathSecurity+t.SecurityID, "Nicht gelöscht: "+finProblems(err))
 	case err != nil:
 		s.finErr(w, r, err)
 	default:
-		s.redirect(w, r, "/finanzen/wertpapiere/"+t.SecurityID, "Transaktion gelöscht.")
+		s.redirect(w, r, pathSecurity+t.SecurityID, "Transaktion gelöscht.")
 	}
 }
 
@@ -543,7 +548,7 @@ func (s *Server) finDivForm(w http.ResponseWriter, r *http.Request, a account.Ac
 	if d.ID != "" {
 		title = "Dividende bearbeiten"
 	}
-	s.finPage(w, r, status, "div_form", title, errMsg, finDivData{Security: sec, Div: d}, false)
+	s.finPage(w, r, status, "div_form", Page{Title: title, Error: errMsg, Data: finDivData{Security: sec, Div: d}})
 }
 
 func (s *Server) finDivNew(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -582,7 +587,7 @@ func (s *Server) finDivSave(w http.ResponseWriter, r *http.Request, a account.Ac
 	case err != nil:
 		s.finErr(w, r, err)
 	default:
-		s.redirect(w, r, "/finanzen/wertpapiere/"+d.SecurityID, "Dividende gespeichert.")
+		s.redirect(w, r, pathSecurity+d.SecurityID, "Dividende gespeichert.")
 	}
 }
 
@@ -596,7 +601,7 @@ func (s *Server) finDivDelete(w http.ResponseWriter, r *http.Request, a account.
 		s.finErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/finanzen/wertpapiere/"+d.SecurityID, "Dividende gelöscht.")
+	s.redirect(w, r, pathSecurity+d.SecurityID, "Dividende gelöscht.")
 }
 
 // ── development ───────────────────────────────────────
@@ -676,7 +681,7 @@ func (s *Server) finDevelopment(w http.ResponseWriter, r *http.Request, a accoun
 			d.IndexChart = map[string]any{"type": "line", "labels": dev.Dates, "unit": "", "series": series, "baseline": 100}
 		}
 	}
-	s.finPage(w, r, http.StatusOK, "development", "Entwicklung", "", d, charts)
+	s.finPage(w, r, http.StatusOK, "development", Page{Title: "Entwicklung", Data: d, Scripts: finCharts(charts)})
 }
 
 // ── diversification ───────────────────────────────────
@@ -715,7 +720,7 @@ func (s *Server) finDiversification(w http.ResponseWriter, r *http.Request, a ac
 	if dv.WeightedRisk > 0 {
 		d.Risk1 = strings.ReplaceAll(strconv.FormatFloat(dv.WeightedRisk, 'f', 1, 64), ".", ",")
 	}
-	s.finPage(w, r, http.StatusOK, "diversification", "Diversifikation & Risiko", "", d, false)
+	s.finPage(w, r, http.StatusOK, "diversification", Page{Title: "Diversifikation & Risiko", Data: d})
 }
 
 // ── years ─────────────────────────────────────────────
@@ -784,7 +789,7 @@ func (s *Server) finYears(w http.ResponseWriter, r *http.Request, a account.Acco
 	if len(v.Chart) > 0 {
 		d.Chart = map[string]any{"type": "bar", "labels": labels, "unit": v.Unit, "stacked": true, "series": series}
 	}
-	s.finPage(w, r, http.StatusOK, "years", "Verlauf", "", d, d.Chart != nil)
+	s.finPage(w, r, http.StatusOK, "years", Page{Title: "Verlauf", Data: d, Scripts: finCharts(d.Chart != nil)})
 }
 
 func (s *Server) finYearForm(w http.ResponseWriter, r *http.Request, status int, y finanzen.Year, errMsg string) {
@@ -792,7 +797,7 @@ func (s *Server) finYearForm(w http.ResponseWriter, r *http.Request, status int,
 	if y.Version > 0 {
 		title = "Jahr " + strconv.Itoa(y.Year)
 	}
-	s.finPage(w, r, status, "year_form", title, errMsg, finYearsData{Year: y}, false)
+	s.finPage(w, r, status, "year_form", Page{Title: title, Error: errMsg, Data: finYearsData{Year: y}})
 }
 
 // finYearNew proposes last year in the currency of the newest recorded year.

@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"time"
@@ -12,7 +13,21 @@ import (
 // a sale and dividends, about three years of made-up prices and yearly
 // snapshots. Market data goes straight into the market store, as the daily
 // job would put it there.
-func (s *seeder) finanzen(f *family) error {
+// randomPrices is a random walk of weekday closes from first to today.
+func (s *seeder) randomPrices(first time.Time, start, drift, vol float64) []finanzen.Price {
+	var ps []finanzen.Price
+	p := start
+	for d := first; !d.After(s.today); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		p *= math.Exp(drift + vol*s.rnd.NormFloat64())
+		ps = append(ps, finanzen.Price{Date: d.Format(time.DateOnly), Close: math.Round(p*100) / 100})
+	}
+	return ps
+}
+
+func (s *seeder) finanzen(ctx context.Context, f *family) error {
 	fin := s.Finanzen
 	for _, a := range []finanzen.Asset{
 		{Name: "Girokonto", Kind: finanzen.Konto, Currency: "EUR", ValueCents: 412_530, AsOf: s.date(9)},
@@ -21,7 +36,7 @@ func (s *seeder) finanzen(f *family) error {
 		{Name: "Säule 3a", Kind: finanzen.Vorsorge, Currency: "CHF", ValueCents: 3_150_000, PaidInCents: 2_900_000, AsOf: s.date(40)},
 		{Name: "Reka-Guthaben", Kind: finanzen.Sachwert, Category: "Reka", Currency: "CHF", ValueCents: 65_000, CostCents: 60_000},
 	} {
-		if _, err := fin.SaveAsset(s.ctx, f.anna, a); err != nil {
+		if _, err := fin.SaveAsset(ctx, f.anna, a); err != nil {
 			return err
 		}
 	}
@@ -43,43 +58,35 @@ func (s *seeder) finanzen(f *family) error {
 	at := s.today
 	first := s.today.AddDate(-3, 0, 0)
 	for i := range secs {
-		saved, err := fin.SaveSecurity(s.ctx, f.anna, secs[i].Security)
+		saved, err := fin.SaveSecurity(ctx, f.anna, secs[i].Security)
 		if err != nil {
 			return err
 		}
 		secs[i].Security = saved
-		var ps []finanzen.Price
-		p := secs[i].start
-		for d := first; !d.After(s.today); d = d.AddDate(0, 0, 1) {
-			if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
-				continue
-			}
-			p *= math.Exp(secs[i].drift + secs[i].vol*s.rnd.NormFloat64())
-			ps = append(ps, finanzen.Price{Date: d.Format(time.DateOnly), Close: math.Round(p*100) / 100})
-		}
-		if _, err := fin.Market.AddPrices(s.ctx, saved.Symbol, ps, at); err != nil {
+		ps := s.randomPrices(first, secs[i].start, secs[i].drift, secs[i].vol)
+		if _, err := fin.Market.AddPrices(ctx, saved.Symbol, ps, at); err != nil {
 			return err
 		}
 	}
 	buy := func(sec finanzen.Security, date string, qty float64, price int64) error {
-		_, err := fin.SaveTransaction(s.ctx, f.anna, finanzen.Transaction{SecurityID: sec.ID, Date: date, Type: finanzen.Buy, Quantity: qty, PriceCents: price, FeesCents: 100})
+		_, err := fin.SaveTransaction(ctx, f.anna, finanzen.Transaction{SecurityID: sec.ID, Date: date, Type: finanzen.Buy, Quantity: qty, PriceCents: price, FeesCents: 100})
 		return err
 	}
+	// Savings plans: monthly into the world ETF, quarterly into emerging markets.
 	for m := 34; m >= 1; m-- {
 		d := s.today.AddDate(0, -m, 0).Format(time.DateOnly)
-		if err := buy(secs[0].Security, d, 4, int64(9500+(34-m)*120)); err != nil {
-			return err
+		err := buy(secs[0].Security, d, 4, int64(9500+(34-m)*120))
+		if err == nil && m%3 == 0 {
+			err = buy(secs[1].Security, d, 10, int64(2800+(34-m)*10))
 		}
-		if m%3 == 0 {
-			if err := buy(secs[1].Security, d, 10, int64(2800+(34-m)*10)); err != nil {
-				return err
-			}
+		if err != nil {
+			return err
 		}
 	}
 	if err := buy(secs[2].Security, s.date(900), 15, 24550); err != nil {
 		return err
 	}
-	if _, err := fin.SaveTransaction(s.ctx, f.anna, finanzen.Transaction{SecurityID: secs[2].ID, Date: s.date(300), Type: finanzen.Sell, Quantity: 5, PriceCents: 26800, FeesCents: 1500}); err != nil {
+	if _, err := fin.SaveTransaction(ctx, f.anna, finanzen.Transaction{SecurityID: secs[2].ID, Date: s.date(300), Type: finanzen.Sell, Quantity: 5, PriceCents: 26800, FeesCents: 1500}); err != nil {
 		return err
 	}
 	for y := 2; y >= 0; y-- {
@@ -87,12 +94,12 @@ func (s *seeder) finanzen(f *family) error {
 			{SecurityID: secs[0].ID, Date: s.today.AddDate(-y, -2, 0).Format(time.DateOnly), Currency: secs[0].Currency, AmountCents: int64(6000 + (2-y)*3500)},
 			{SecurityID: secs[2].ID, Date: s.today.AddDate(-y, -6, 0).Format(time.DateOnly), Currency: secs[2].Currency, AmountCents: int64(9600 + (2-y)*800)},
 		} {
-			if _, err := fin.SaveDividend(s.ctx, f.anna, dv); err != nil {
+			if _, err := fin.SaveDividend(ctx, f.anna, dv); err != nil {
 				return err
 			}
 		}
 	}
-	if err := fin.Market.AddRate(s.ctx, finanzen.Rate{Currency: "CHF", Base: "EUR", Date: s.date(1), Rate: 1.07}, at); err != nil {
+	if err := fin.Market.AddRate(ctx, finanzen.Rate{Currency: "CHF", Base: "EUR", Date: s.date(1), Rate: 1.07}, at); err != nil {
 		return err
 	}
 	for i, y := 0, s.today.Year()-5; y < s.today.Year(); i, y = i+1, y+1 {
@@ -102,9 +109,9 @@ func (s *seeder) finanzen(f *family) error {
 		if i == 3 {
 			yr.Comment = "Bausparvertrag aufgestockt, Sparplan auf " + strconv.Itoa(4) + " Anteile im Monat erhöht."
 		}
-		if _, err := fin.SaveYear(s.ctx, f.anna, yr); err != nil {
+		if _, err := fin.SaveYear(ctx, f.anna, yr); err != nil {
 			return err
 		}
 	}
-	return fin.Market.AddRun(s.ctx, finanzen.Run{At: at.Add(5 * time.Hour), OK: true, Message: "3 neue Kurse, 1 von 1 Wechselkursen"})
+	return fin.Market.AddRun(ctx, finanzen.Run{At: at.Add(5 * time.Hour), OK: true, Message: "3 neue Kurse, 1 von 1 Wechselkursen"})
 }

@@ -198,36 +198,8 @@ func SplitSettled(es []Entry) (open []Entry, settled []Settled) {
 	done := map[string]bool{}
 	for cur, list := range byCur {
 		list = slices.Clone(list)
-		slices.SortStableFunc(list, func(a, b Entry) int {
-			if c := cmp.Compare(a.Date, b.Date); c != 0 {
-				return c
-			}
-			if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
-				return c
-			}
-			return cmp.Compare(a.ID, b.ID)
-		})
-		nets := map[string]int64{}
-		last := -1
-		for i, e := range list {
-			if e.PaidBy == "" {
-				continue
-			}
-			nets[e.PaidBy] += e.Amount
-			for _, s := range e.Shares {
-				nets[s.AccountID] -= s.Amount
-			}
-			even := true
-			for _, n := range nets {
-				if n != 0 {
-					even = false
-					break
-				}
-			}
-			if even {
-				last = i
-			}
-		}
+		slices.SortStableFunc(list, entryOrder)
+		last := lastEven(list)
 		if last < 0 {
 			continue
 		}
@@ -243,6 +215,46 @@ func SplitSettled(es []Entry) (open []Entry, settled []Settled) {
 		}
 	}
 	return open, settled
+}
+
+// entryOrder orders entries by date, then creation time, then id.
+func entryOrder(a, b Entry) int {
+	if c := cmp.Compare(a.Date, b.Date); c != 0 {
+		return c
+	}
+	if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.ID, b.ID)
+}
+
+// lastEven is the index of the last entry in list (one currency, in order)
+// after which the balance is zero for everyone; -1 if never.
+func lastEven(list []Entry) int {
+	nets := map[string]int64{}
+	last := -1
+	for i, e := range list {
+		if e.PaidBy == "" {
+			continue
+		}
+		nets[e.PaidBy] += e.Amount
+		for _, s := range e.Shares {
+			nets[s.AccountID] -= s.Amount
+		}
+		if allZero(nets) {
+			last = i
+		}
+	}
+	return last
+}
+
+func allZero(nets map[string]int64) bool {
+	for _, n := range nets {
+		if n != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Spending sums the expenses in currency per subcategory key. year ("YYYY")

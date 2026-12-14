@@ -24,7 +24,7 @@ func finNotFound(err error) error {
 	return err
 }
 
-func finAffected(res sql.Result, err error, none error) error {
+func finAffected(res sql.Result, err, none error) error {
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func scanAsset(row scanner) (finanzen.Asset, error) {
 
 // Assets lists an owner's assets by kind and name.
 func (r *Finanzen) Assets(ctx context.Context, owner string) ([]finanzen.Asset, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+assetCols+` FROM fin_assets WHERE owner_id = ?
+	rows, err := query(ctx, r.s.db, `SELECT `+assetCols+` FROM fin_assets WHERE owner_id = ?
 ORDER BY CASE kind WHEN 'konto' THEN 0 WHEN 'bauspar' THEN 1 WHEN 'vorsorge' THEN 2 ELSE 3 END, name COLLATE NOCASE`, owner)
 	if err != nil {
 		return nil, err
@@ -73,13 +73,13 @@ ORDER BY CASE kind WHEN 'konto' THEN 0 WHEN 'bauspar' THEN 1 WHEN 'vorsorge' THE
 
 // Asset returns one asset.
 func (r *Finanzen) Asset(ctx context.Context, owner, id string) (finanzen.Asset, error) {
-	a, err := scanAsset(r.s.db.QueryRowContext(ctx, `SELECT `+assetCols+` FROM fin_assets WHERE owner_id = ? AND id = ?`, owner, id))
+	a, err := scanAsset(queryRow(ctx, r.s.db, `SELECT `+assetCols+` FROM fin_assets WHERE owner_id = ? AND id = ?`, owner, id))
 	return a, finNotFound(err)
 }
 
 // InsertAsset stores a new asset.
 func (r *Finanzen) InsertAsset(ctx context.Context, a finanzen.Asset) error {
-	_, err := r.s.db.ExecContext(ctx, `INSERT INTO fin_assets (`+assetCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := exec(ctx, r.s.db, `INSERT INTO fin_assets (`+assetCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.OwnerID, a.Name, string(a.Kind), a.Category, a.Currency, a.ValueCents, a.AsOf, a.MaturityDate, a.TaxAllowanceCents,
 		a.CostCents, a.PaidInCents, a.DistributionsCents, a.Comment, a.Version, fmtTime(a.CreatedAt), fmtTime(a.UpdatedAt))
 	return err
@@ -139,7 +139,7 @@ const weightOrder = ` ORDER BY CASE dimension WHEN 'sector' THEN 0 WHEN 'country
 
 // Securities lists an owner's securities by name, with manual weights.
 func (r *Finanzen) Securities(ctx context.Context, owner string) ([]finanzen.Security, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+secCols+` FROM fin_securities WHERE owner_id = ? ORDER BY name COLLATE NOCASE`, owner)
+	rows, err := query(ctx, r.s.db, `SELECT `+secCols+` FROM fin_securities WHERE owner_id = ? ORDER BY name COLLATE NOCASE`, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ JOIN fin_securities s ON s.id = w.security_id WHERE s.owner_id = ?`+weightOrder,
 
 // Security returns one security with its manual weights.
 func (r *Finanzen) Security(ctx context.Context, owner, id string) (finanzen.Security, error) {
-	s, err := scanSecurity(r.s.db.QueryRowContext(ctx, `SELECT `+secCols+` FROM fin_securities WHERE owner_id = ? AND id = ?`, owner, id))
+	s, err := scanSecurity(queryRow(ctx, r.s.db, `SELECT `+secCols+` FROM fin_securities WHERE owner_id = ? AND id = ?`, owner, id))
 	if err != nil {
 		return s, finNotFound(err)
 	}
@@ -205,7 +205,7 @@ func putWeights(ctx context.Context, tx *sql.Tx, key string, ws []finanzen.Weigh
 // InsertSecurity stores a new security with its weights.
 func (r *Finanzen) InsertSecurity(ctx context.Context, s finanzen.Security) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO fin_securities (`+secCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		if _, err := exec(ctx, tx, `INSERT INTO fin_securities (`+secCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			s.ID, s.OwnerID, s.Name, s.ISIN, s.Ticker, s.Kind, s.Currency, s.Symbol, b2i(s.Archived), s.ArchivedAt, s.RiskOverride,
 			s.Notes, s.Version, fmtTime(s.CreatedAt), fmtTime(s.UpdatedAt)); err != nil {
 			return err
@@ -232,7 +232,7 @@ func (r *Finanzen) UpdateSecurity(ctx context.Context, s finanzen.Security, want
 func (r *Finanzen) DeleteSecurity(ctx context.Context, owner, id string) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
 		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM fin_transactions WHERE security_id = ?) +
+		if err := queryRow(ctx, tx, `SELECT (SELECT COUNT(*) FROM fin_transactions WHERE security_id = ?) +
 	(SELECT COUNT(*) FROM fin_dividends WHERE security_id = ?)`, id, id).Scan(&n); err != nil {
 			return err
 		}
@@ -263,7 +263,7 @@ func scanTx(row scanner) (finanzen.Transaction, error) {
 
 // Transactions lists an owner's transactions: by date, buys before sells, then creation.
 func (r *Finanzen) Transactions(ctx context.Context, owner string) ([]finanzen.Transaction, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+txCols+` FROM fin_transactions WHERE owner_id = ?
+	rows, err := query(ctx, r.s.db, `SELECT `+txCols+` FROM fin_transactions WHERE owner_id = ?
 ORDER BY date, CASE type WHEN 'buy' THEN 0 ELSE 1 END, created_at, id`, owner)
 	if err != nil {
 		return nil, err
@@ -282,13 +282,13 @@ ORDER BY date, CASE type WHEN 'buy' THEN 0 ELSE 1 END, created_at, id`, owner)
 
 // Transaction returns one transaction.
 func (r *Finanzen) Transaction(ctx context.Context, owner, id string) (finanzen.Transaction, error) {
-	t, err := scanTx(r.s.db.QueryRowContext(ctx, `SELECT `+txCols+` FROM fin_transactions WHERE owner_id = ? AND id = ?`, owner, id))
+	t, err := scanTx(queryRow(ctx, r.s.db, `SELECT `+txCols+` FROM fin_transactions WHERE owner_id = ? AND id = ?`, owner, id))
 	return t, finNotFound(err)
 }
 
 // InsertTransaction stores a new transaction.
 func (r *Finanzen) InsertTransaction(ctx context.Context, t finanzen.Transaction) error {
-	_, err := r.s.db.ExecContext(ctx, `INSERT INTO fin_transactions (`+txCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := exec(ctx, r.s.db, `INSERT INTO fin_transactions (`+txCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.OwnerID, t.SecurityID, t.Date, t.Type, t.Quantity, t.PriceCents, t.FeesCents, t.TaxesCents, t.Version,
 		fmtTime(t.CreatedAt), fmtTime(t.UpdatedAt))
 	return err
@@ -323,7 +323,7 @@ func scanDiv(row scanner) (finanzen.Dividend, error) {
 
 // Dividends lists an owner's dividends by date.
 func (r *Finanzen) Dividends(ctx context.Context, owner string) ([]finanzen.Dividend, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+divCols+` FROM fin_dividends WHERE owner_id = ? ORDER BY date, created_at, id`, owner)
+	rows, err := query(ctx, r.s.db, `SELECT `+divCols+` FROM fin_dividends WHERE owner_id = ? ORDER BY date, created_at, id`, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -341,13 +341,13 @@ func (r *Finanzen) Dividends(ctx context.Context, owner string) ([]finanzen.Divi
 
 // Dividend returns one dividend.
 func (r *Finanzen) Dividend(ctx context.Context, owner, id string) (finanzen.Dividend, error) {
-	d, err := scanDiv(r.s.db.QueryRowContext(ctx, `SELECT `+divCols+` FROM fin_dividends WHERE owner_id = ? AND id = ?`, owner, id))
+	d, err := scanDiv(queryRow(ctx, r.s.db, `SELECT `+divCols+` FROM fin_dividends WHERE owner_id = ? AND id = ?`, owner, id))
 	return d, finNotFound(err)
 }
 
 // InsertDividend stores a new dividend.
 func (r *Finanzen) InsertDividend(ctx context.Context, d finanzen.Dividend) error {
-	_, err := r.s.db.ExecContext(ctx, `INSERT INTO fin_dividends (`+divCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := exec(ctx, r.s.db, `INSERT INTO fin_dividends (`+divCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.OwnerID, d.SecurityID, d.Date, d.Currency, d.AmountCents, d.Version, fmtTime(d.CreatedAt), fmtTime(d.UpdatedAt))
 	return err
 }
@@ -384,7 +384,7 @@ func scanYear(row scanner) (finanzen.Year, error) {
 
 // Years lists an owner's yearly snapshots, oldest first.
 func (r *Finanzen) Years(ctx context.Context, owner string) ([]finanzen.Year, error) {
-	rows, err := r.s.db.QueryContext(ctx, `SELECT `+finYearCols+` FROM fin_years WHERE owner_id = ? ORDER BY year`, owner)
+	rows, err := query(ctx, r.s.db, `SELECT `+finYearCols+` FROM fin_years WHERE owner_id = ? ORDER BY year`, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -402,13 +402,13 @@ func (r *Finanzen) Years(ctx context.Context, owner string) ([]finanzen.Year, er
 
 // Year returns one snapshot.
 func (r *Finanzen) Year(ctx context.Context, owner string, year int) (finanzen.Year, error) {
-	y, err := scanYear(r.s.db.QueryRowContext(ctx, `SELECT `+finYearCols+` FROM fin_years WHERE owner_id = ? AND year = ?`, owner, year))
+	y, err := scanYear(queryRow(ctx, r.s.db, `SELECT `+finYearCols+` FROM fin_years WHERE owner_id = ? AND year = ?`, owner, year))
 	return y, finNotFound(err)
 }
 
 // InsertYear stores a new snapshot.
 func (r *Finanzen) InsertYear(ctx context.Context, y finanzen.Year) error {
-	_, err := r.s.db.ExecContext(ctx, `INSERT INTO fin_years (`+finYearCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := exec(ctx, r.s.db, `INSERT INTO fin_years (`+finYearCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		y.OwnerID, y.Year, y.Currency, y.IncomeCents, y.TaxCents, y.PensionCents, y.CashCents, y.BausparCents, y.StocksCents, y.FundsCents,
 		y.RealEstateCents, y.Comment, y.Version, fmtTime(y.UpdatedAt))
 	return err

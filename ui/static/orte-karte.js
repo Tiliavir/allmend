@@ -44,6 +44,6 @@ if (el && src && L?.heatLayer) {
       clearTimeout(pending);
       pending = setTimeout(reload, 250);
     });
-    reload();
+    await reload(); // never rejects: offline keeps what is drawn
   }
 }

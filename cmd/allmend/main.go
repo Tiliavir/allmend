@@ -25,7 +25,7 @@ import (
 	"time"
 	_ "time/tzdata" // distroless has no zoneinfo
 
-	_ "modernc.org/sqlite"
+	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
 
 	"github.com/tiliavir/allmend/internal/account"
 	"github.com/tiliavir/allmend/internal/ausgaben"

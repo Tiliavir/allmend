@@ -142,6 +142,40 @@ type ImportResult struct {
 	Mark, First time.Time
 }
 
+// timelineImport writes the new part of a Timeline.json and counts it.
+type timelineImport struct {
+	imp  *Import
+	has  bool      // there is stored history
+	mark time.Time // its newest time
+	seen map[pointKey]struct{}
+}
+
+// pointKey: points repeated within the file (overlapping segments) count once.
+type pointKey struct {
+	ms       int64
+	lat, lon float64
+}
+
+func (ti *timelineImport) point(ctx context.Context, sink ImportSink, p Point) error {
+	k := pointKey{p.At.UnixMilli(), p.Latitude, p.Longitude}
+	if _, dup := ti.seen[k]; dup || (ti.has && !p.At.After(ti.mark)) {
+		ti.imp.Skipped++
+		return nil
+	}
+	ti.seen[k] = struct{}{}
+	ti.imp.Points++
+	return sink.Point(ctx, p)
+}
+
+func (ti *timelineImport) stay(ctx context.Context, sink ImportSink, st Stay) error {
+	if ti.has && !st.Start.After(ti.mark) {
+		ti.imp.Skipped++
+		return nil
+	}
+	ti.imp.Stays++
+	return sink.Stay(ctx, st)
+}
+
 // errNothingNew rolls back an import that added nothing.
 var errNothingNew = errors.New("places: nothing new")
 
@@ -161,30 +195,9 @@ func (s *Service) ImportTimeline(ctx context.Context, a account.Account, fileNam
 		imp.FileName = "Timeline.json"
 	}
 	var parseErr error
+	ti := &timelineImport{imp: &imp, has: has, mark: mark, seen: map[pointKey]struct{}{}}
 	err = s.Repo.InsertImport(ctx, imp, func(sink ImportSink) (Import, error) {
-		// Points repeated within the file (overlapping segments) count once.
-		type key struct {
-			ms       int64
-			lat, lon float64
-		}
-		seen := make(map[key]struct{})
-		first, err := ReadTimeline(r, func(p Point) error {
-			k := key{p.At.UnixMilli(), p.Latitude, p.Longitude}
-			if _, dup := seen[k]; dup || (has && !p.At.After(mark)) {
-				imp.Skipped++
-				return nil
-			}
-			seen[k] = struct{}{}
-			imp.Points++
-			return sink.Point(p)
-		}, func(st Stay) error {
-			if has && !st.Start.After(mark) {
-				imp.Skipped++
-				return nil
-			}
-			imp.Stays++
-			return sink.Stay(st)
-		})
+		first, err := ReadTimeline(r, func(p Point) error { return ti.point(ctx, sink, p) }, func(st Stay) error { return ti.stay(ctx, sink, st) })
 		res.First = first
 		if IsInputError(err) {
 			parseErr = err

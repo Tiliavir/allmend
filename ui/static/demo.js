@@ -32,7 +32,8 @@ document.addEventListener("submit", (event) => {
   pairs.sort((a, b) => {
     const ka = a.split("=")[0];
     const kb = b.split("=")[0];
-    return ka < kb ? -1 : ka > kb ? 1 : 0;
+    if (ka < kb) return -1;
+    return ka > kb ? 1 : 0;
   });
   const target = new URL(form.getAttribute("action"), location.href);
   if (pairs.length > 0) target.pathname += `~${pairs.join(",")}/`;

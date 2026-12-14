@@ -47,14 +47,14 @@ func (s *Server) orteRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /orte/karte/zellen", m(s.orteHeatCells))
 	// Addresses before the rework (bookmarks, the installed app).
 	mux.Handle("GET /orte/listen/{id}", m(func(w http.ResponseWriter, r *http.Request, _ account.Account) {
-		to := "/orte/reisen/" + url.PathEscape(r.PathValue("id"))
+		to := pathTrip + url.PathEscape(r.PathValue("id"))
 		if p := r.URL.Query().Get("person"); p != "" {
 			to += "?" + url.Values{"person": {p}}.Encode()
 		}
 		http.Redirect(w, r, to, http.StatusMovedPermanently)
 	}))
 	mux.Handle("GET /orte/zeitachse", m(func(w http.ResponseWriter, r *http.Request, _ account.Account) {
-		http.Redirect(w, r, "/orte/verlauf", http.StatusMovedPermanently)
+		http.Redirect(w, r, pathTimeline, http.StatusMovedPermanently)
 	}))
 }
 
@@ -85,14 +85,20 @@ type stayRow struct {
 	Label, Where, From, To string
 }
 
-func (s *Server) ortePage(w http.ResponseWriter, r *http.Request, status int, name, title, errMsg string, d orteData, scripts ...Script) {
-	if len(scripts) > 0 {
+// ortePage renders template orte/name with p in the Orte module; pages
+// with scripts show a map and get the map's CSP.
+func (s *Server) ortePage(w http.ResponseWriter, r *http.Request, status int, name string, p Page) {
+	if len(p.Scripts) > 0 {
 		w.Header().Set(cspHeader, cspMap)
 	}
-	s.render(w, r, status, "orte/"+name, Page{Title: title, Module: account.Orte, Error: errMsg, Data: d, Scripts: scripts})
+	p.Module = account.Orte
+	s.render(w, r, status, "orte/"+name, p)
 }
 
-var mapScripts = []Script{{Src: "/static/vendor/leaflet.js"}, {Src: "/static/orte.js", Module: true}}
+var (
+	mapScripts  = []Script{{Src: "/static/vendor/leaflet.js"}, {Src: "/static/orte.js", Module: true}}
+	heatScripts = []Script{{Src: "/static/vendor/leaflet.js"}, {Src: "/static/vendor/leaflet-heat.js"}, {Src: "/static/orte-karte.js", Module: true}}
+)
 
 func (s *Server) orteErr(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, places.ErrNotFound) {
@@ -145,7 +151,7 @@ func (s *Server) renderTrips(w http.ResponseWriter, r *http.Request, a account.A
 		s.orteErr(w, r, err)
 		return
 	}
-	s.ortePage(w, r, status, "lists", "Orte", errMsg, d)
+	s.ortePage(w, r, status, "lists", Page{Title: "Orte", Error: errMsg, Data: d})
 }
 
 func (s *Server) orteTripImport(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -172,7 +178,7 @@ func (s *Server) orteTripImport(w http.ResponseWriter, r *http.Request, a accoun
 	case err != nil:
 		s.fail(w, r, err)
 	default:
-		s.redirect(w, r, "/orte/reisen/"+l.ID, "Reise „"+l.Name+"“ mit "+strconv.Itoa(l.PlaceCount)+" Orten importiert.")
+		s.redirect(w, r, pathTrip+l.ID, "Reise „"+l.Name+"“ mit "+strconv.Itoa(l.PlaceCount)+" Orten importiert.")
 	}
 }
 
@@ -197,7 +203,7 @@ func (s *Server) orteTrip(w http.ResponseWriter, r *http.Request, a account.Acco
 		}
 		d.Verlauf, d.Map["verlauf"] = true, pointPath(pts)
 	}
-	s.ortePage(w, r, http.StatusOK, "list", l.Name, "", d, mapScripts...)
+	s.ortePage(w, r, http.StatusOK, "list", Page{Title: l.Name, Data: d, Scripts: mapScripts})
 }
 
 func (s *Server) orteTripEdit(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -206,7 +212,7 @@ func (s *Server) orteTripEdit(w http.ResponseWriter, r *http.Request, a account.
 		s.orteErr(w, r, err)
 		return
 	}
-	s.ortePage(w, r, http.StatusOK, "trip_form", "Reise bearbeiten", "", orteData{Tab: "trips", Own: true, PersonID: a.ID, List: l})
+	s.ortePage(w, r, http.StatusOK, "trip_form", Page{Title: "Reise bearbeiten", Data: orteData{Tab: "trips", Own: true, PersonID: a.ID, List: l}})
 }
 
 func (s *Server) orteTripSave(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -214,14 +220,14 @@ func (s *Server) orteTripSave(w http.ResponseWriter, r *http.Request, a account.
 		DateFrom: r.PostFormValue("von"), DateTo: r.PostFormValue("bis")}
 	_, err := s.Places.SaveTrip(r.Context(), a, l)
 	if p := placeProblems(err); p != "" {
-		s.ortePage(w, r, http.StatusUnprocessableEntity, "trip_form", "Reise bearbeiten", p, orteData{Tab: "trips", Own: true, PersonID: a.ID, List: l})
+		s.ortePage(w, r, http.StatusUnprocessableEntity, "trip_form", Page{Title: "Reise bearbeiten", Error: p, Data: orteData{Tab: "trips", Own: true, PersonID: a.ID, List: l}})
 		return
 	}
 	if err != nil {
 		s.orteErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/orte/reisen/"+l.ID, "Reise gespeichert.")
+	s.redirect(w, r, pathTrip+l.ID, "Reise gespeichert.")
 }
 
 func (s *Server) orteTripDelete(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -287,7 +293,7 @@ func (s *Server) orteDay(w http.ResponseWriter, r *http.Request, a account.Accou
 	}
 	d.Days = days
 	if len(days) == 0 {
-		s.ortePage(w, r, http.StatusOK, "timeline", "Verlauf", "", d)
+		s.ortePage(w, r, http.StatusOK, "timeline", Page{Title: "Verlauf", Data: d})
 		return
 	}
 	d.Day = days[len(days)-1]
@@ -322,7 +328,7 @@ func (s *Server) orteDay(w http.ResponseWriter, r *http.Request, a account.Accou
 		marks = append(marks, map[string]any{"name": name + " " + row.From + "–" + row.To, "lat": st.Latitude, "lon": st.Longitude})
 	}
 	d.Map["stays"] = marks
-	s.ortePage(w, r, http.StatusOK, "timeline", "Verlauf", "", d, mapScripts...)
+	s.ortePage(w, r, http.StatusOK, "timeline", Page{Title: "Verlauf", Data: d, Scripts: mapScripts})
 }
 
 // stayTime shows a stay's time in its own zone; a time on another day
@@ -343,20 +349,20 @@ func (s *Server) orteTimelineImport(w http.ResponseWriter, r *http.Request, a ac
 	r.Body = http.MaxBytesReader(w, r.Body, maxTimelineUpload)
 	f, hdr, err := r.FormFile("datei")
 	if err != nil {
-		s.redirect(w, r, "/orte/verlauf", "Keine Datei erhalten (höchstens 512 MB).")
+		s.redirect(w, r, pathTimeline, "Keine Datei erhalten (höchstens 512 MB).")
 		return
 	}
 	defer func() { _ = f.Close() }()
 	res, err := s.Places.ImportTimeline(r.Context(), a, hdr.Filename, f)
 	if p := placeProblems(err); p != "" {
-		s.redirect(w, r, "/orte/verlauf", p)
+		s.redirect(w, r, pathTimeline, p)
 		return
 	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/orte/verlauf", importMessage(res, s.Location))
+	s.redirect(w, r, pathTimeline, importMessage(res, s.Location))
 }
 
 func importMessage(res places.ImportResult, loc *time.Location) string {
@@ -384,7 +390,7 @@ func (s *Server) orteImports(w http.ResponseWriter, r *http.Request, a account.A
 		return
 	}
 	d := orteData{Tab: "history", Own: true, PersonID: a.ID, Imports: imps}
-	s.ortePage(w, r, http.StatusOK, "imports", "Importe", "", d)
+	s.ortePage(w, r, http.StatusOK, "imports", Page{Title: "Importe", Data: d})
 }
 
 func (s *Server) orteImportDelete(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -409,7 +415,7 @@ func (s *Server) orteHeat(w http.ResponseWriter, r *http.Request, a account.Acco
 		return
 	}
 	if !ok {
-		s.ortePage(w, r, http.StatusOK, "heat", "Karte", "", d)
+		s.ortePage(w, r, http.StatusOK, "heat", Page{Title: "Karte", Data: d})
 		return
 	}
 	// The first view: everything, at a zoom that fits it. The page asks
@@ -424,8 +430,7 @@ func (s *Server) orteHeat(w http.ResponseWriter, r *http.Request, a account.Acco
 		d.Total += c.N
 	}
 	d.Map = map[string]any{"bounds": [][2]float64{{b.South, b.West}, {b.North, b.East}}, "zoom": z, "cells": heatCells(cells), "live": !s.Demo}
-	s.ortePage(w, r, http.StatusOK, "heat", "Karte", "", d,
-		Script{Src: "/static/vendor/leaflet.js"}, Script{Src: "/static/vendor/leaflet-heat.js"}, Script{Src: "/static/orte-karte.js", Module: true})
+	s.ortePage(w, r, http.StatusOK, "heat", Page{Title: "Karte", Data: d, Scripts: heatScripts})
 }
 
 // fitZoom is the zoom at which b fits a map about 700 px wide.

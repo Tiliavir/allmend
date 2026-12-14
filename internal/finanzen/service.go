@@ -201,17 +201,39 @@ func (s *Service) Overview(ctx context.Context, a account.Account) (Overview, er
 	}
 	o := Overview{Base: s.Base, Missing: b.miss}
 	for _, as := range b.assets {
-		p := Position{ID: as.ID, Name: as.Name, Kind: string(as.Kind), KindLabel: as.Kind.Label(), Currency: as.Currency,
-			ValueCents: as.ValueCents, AsOf: as.AsOf, TaxAllowanceCents: as.TaxAllowanceCents, CostCents: as.CostCents,
-			PaidInCents: as.PaidInCents, DistributionsCents: as.DistributionsCents, GainCents: as.GainCents(), CountsGain: as.Kind.CountsGain()}
-		if as.Category != "" {
-			p.KindLabel += " · " + as.Category
-		}
-		p.BaseCents, p.HasBase = b.conv.ToBase(as.ValueCents, as.Currency)
-		o.Positions = append(o.Positions, p)
+		o.Positions = append(o.Positions, b.assetPosition(as))
 	}
-	sp := Position{Name: "Wertpapiere", Kind: "wertpapiere", KindLabel: "Wertpapiere", Currency: s.Base, HasBase: true, CountsGain: true}
-	held := false
+	if sp, held := s.securitiesPosition(b, &o); held {
+		o.Positions = append(o.Positions, sp)
+	}
+	for _, p := range o.Positions {
+		if !p.HasBase {
+			continue
+		}
+		o.TotalCents += p.BaseCents
+		if p.CountsGain {
+			o.GainCents += b.baseGain(p)
+		}
+	}
+	return o, nil
+}
+
+// assetPosition is the overview line of one asset.
+func (b *book) assetPosition(as Asset) Position {
+	p := Position{ID: as.ID, Name: as.Name, Kind: string(as.Kind), KindLabel: as.Kind.Label(), Currency: as.Currency,
+		ValueCents: as.ValueCents, AsOf: as.AsOf, TaxAllowanceCents: as.TaxAllowanceCents, CostCents: as.CostCents,
+		PaidInCents: as.PaidInCents, DistributionsCents: as.DistributionsCents, GainCents: as.GainCents(), CountsGain: as.Kind.CountsGain()}
+	if as.Category != "" {
+		p.KindLabel += " · " + as.Category
+	}
+	p.BaseCents, p.HasBase = b.conv.ToBase(as.ValueCents, as.Currency)
+	return p
+}
+
+// securitiesPosition sums the held securities into one line in the base
+// currency and lists them in o; held is false when none is held.
+func (s *Service) securitiesPosition(b *book, o *Overview) (sp Position, held bool) {
+	sp = Position{Name: "Wertpapiere", Kind: "wertpapiere", KindLabel: "Wertpapiere", Currency: s.Base, HasBase: true, CountsGain: true}
 	for _, sec := range b.secs {
 		if sec.Archived {
 			continue
@@ -234,25 +256,18 @@ func (s *Service) Overview(ctx context.Context, a account.Account) (Overview, er
 		sp.CostCents += int64(math.Round(float64(m.CostCents) * f))
 		sp.DistributionsCents += int64(math.Round(float64(m.DividendsCents) * f))
 	}
-	if held {
-		sp.ValueCents = sp.BaseCents
-		sp.GainCents = sp.BaseCents - sp.CostCents + sp.DistributionsCents
-		o.Positions = append(o.Positions, sp)
+	sp.ValueCents = sp.BaseCents
+	sp.GainCents = sp.BaseCents - sp.CostCents + sp.DistributionsCents
+	return sp, held
+}
+
+// baseGain is the gain of p in the base currency (securities already are).
+func (b *book) baseGain(p Position) int64 {
+	if p.Kind == "wertpapiere" {
+		return p.GainCents
 	}
-	for _, p := range o.Positions {
-		if !p.HasBase {
-			continue
-		}
-		o.TotalCents += p.BaseCents
-		if p.CountsGain {
-			g := p.GainCents
-			if p.Kind != "wertpapiere" {
-				g, _ = b.conv.ToBase(p.GainCents, p.Currency)
-			}
-			o.GainCents += g
-		}
-	}
-	return o, nil
+	g, _ := b.conv.ToBase(p.GainCents, p.Currency)
+	return g
 }
 
 // Securities lists a's securities (active or archived) with their state.
@@ -404,75 +419,14 @@ func (s *Service) Diversification(ctx context.Context, a account.Account, exSec,
 	for _, x := range exKind {
 		dv.ExcludedKind[x] = true
 	}
-	type entry struct {
-		value int64
-		comp  map[string][]Weight
-		risk  int
-	}
-	var es []entry
-	for _, sec := range b.secs {
-		if sec.Archived {
-			continue
-		}
-		dv.Securities = append(dv.Securities, sec)
-		if dv.ExcludedSecurity[sec.ID] || dv.ExcludedKind["wertpapiere"] {
-			continue
-		}
-		m := b.summary(sec)
-		if m.Held == 0 || !m.HasPrice {
-			continue
-		}
-		v, ok := b.conv.ToBase(m.ValueCents, sec.Currency)
-		if !ok {
-			continue
-		}
-		prov, err := s.profile(ctx, sec)
-		if err != nil {
-			return dv, err
-		}
-		risk := sec.RiskOverride
-		if risk == 0 {
-			risk = RiskClass(b.prices[sec.Symbol])
-		}
-		es = append(es, entry{v, Effective(sec.Weights, prov), risk})
-		dv.SecuritiesCents += v
+	es, err := s.divEntries(ctx, b, &dv)
+	if err != nil {
+		return dv, err
 	}
 	classes := map[string]int64{}
 	if dv.SecuritiesCents > 0 {
 		classes["wertpapiere"] = dv.SecuritiesCents
-		sums := map[string]map[string]float64{}
-		risk := map[int]float64{}
-		var rn, rd float64
-		for _, e := range es {
-			w := float64(e.value) / float64(dv.SecuritiesCents)
-			for dim, ws := range e.comp {
-				if sums[dim] == nil {
-					sums[dim] = map[string]float64{}
-				}
-				for _, x := range ws {
-					sums[dim][x.Label] += w * x.Weight
-				}
-			}
-			if e.risk > 0 {
-				risk[e.risk] += w
-				rn += w * float64(e.risk)
-				rd += w
-			}
-		}
-		for dim, m := range sums {
-			dv.Dimensions[dim] = shares(m)
-			if dim == Holdings && len(dv.Dimensions[dim]) > 10 {
-				dv.Dimensions[dim] = dv.Dimensions[dim][:10]
-			}
-		}
-		for c := 1; c <= 7; c++ {
-			if risk[c] > 0 {
-				dv.Risk = append(dv.Risk, Share{"Klasse " + strconv.Itoa(c), risk[c]})
-			}
-		}
-		if rd > 0 {
-			dv.WeightedRisk = rn / rd
-		}
+		dv.addSecurityShares(es)
 	}
 	for _, as := range b.assets {
 		if dv.ExcludedKind[string(as.Kind)] {
@@ -482,18 +436,106 @@ func (s *Service) Diversification(ctx context.Context, a account.Account, exSec,
 			classes[string(as.Kind)] += v
 		}
 	}
+	dv.addAssetClasses(classes)
+	return dv, nil
+}
+
+// divEntry is one security in the diversification: value in the base
+// currency, composition and risk class (0 = unknown).
+type divEntry struct {
+	value int64
+	comp  map[string][]Weight
+	risk  int
+}
+
+// divEntries are the held, priced active securities that are not
+// excluded; it lists the active ones and sums their value in dv.
+func (s *Service) divEntries(ctx context.Context, b *book, dv *Diversification) ([]divEntry, error) {
+	var es []divEntry
+	for _, sec := range b.secs {
+		if sec.Archived {
+			continue
+		}
+		dv.Securities = append(dv.Securities, sec)
+		if dv.ExcludedSecurity[sec.ID] || dv.ExcludedKind["wertpapiere"] {
+			continue
+		}
+		m := b.summary(sec)
+		v, ok := b.conv.ToBase(m.ValueCents, sec.Currency)
+		if m.Held == 0 || !m.HasPrice || !ok {
+			continue
+		}
+		prov, err := s.profile(ctx, sec)
+		if err != nil {
+			return nil, err
+		}
+		risk := sec.RiskOverride
+		if risk == 0 {
+			risk = RiskClass(b.prices[sec.Symbol])
+		}
+		es = append(es, divEntry{v, Effective(sec.Weights, prov), risk})
+		dv.SecuritiesCents += v
+	}
+	return es, nil
+}
+
+// addSecurityShares weights the securities' compositions and risk classes
+// by value.
+func (dv *Diversification) addSecurityShares(es []divEntry) {
+	sums := map[string]map[string]float64{}
+	risk := map[int]float64{}
+	var rn, rd float64
+	for _, e := range es {
+		w := float64(e.value) / float64(dv.SecuritiesCents)
+		addWeights(sums, e.comp, w)
+		if e.risk > 0 {
+			risk[e.risk] += w
+			rn += w * float64(e.risk)
+			rd += w
+		}
+	}
+	for dim, m := range sums {
+		dv.Dimensions[dim] = shares(m)
+		if dim == Holdings && len(dv.Dimensions[dim]) > 10 {
+			dv.Dimensions[dim] = dv.Dimensions[dim][:10]
+		}
+	}
+	for c := 1; c <= 7; c++ {
+		if risk[c] > 0 {
+			dv.Risk = append(dv.Risk, Share{"Klasse " + strconv.Itoa(c), risk[c]})
+		}
+	}
+	if rd > 0 {
+		dv.WeightedRisk = rn / rd
+	}
+}
+
+// addWeights adds comp, weighted by w, to sums (dimension → label → share).
+func addWeights(sums map[string]map[string]float64, comp map[string][]Weight, w float64) {
+	for dim, ws := range comp {
+		if sums[dim] == nil {
+			sums[dim] = map[string]float64{}
+		}
+		for _, x := range ws {
+			sums[dim][x.Label] += w * x.Weight
+		}
+	}
+}
+
+// addAssetClasses sets the total and the share of each asset class.
+func (dv *Diversification) addAssetClasses(classes map[string]int64) {
 	m := map[string]float64{}
 	for k, v := range classes {
 		dv.TotalCents += v
 		m[AssetClassLabels[k]] = float64(v)
 	}
-	if dv.TotalCents > 0 {
-		for k := range m {
-			m[k] /= float64(dv.TotalCents)
-		}
-		dv.AssetClasses = shares(m)
+	if dv.TotalCents <= 0 {
+		return
 	}
-	return dv, nil
+	for k := range m {
+		m[k] /= float64(dv.TotalCents)
+	}
+	dv.AssetClasses = shares(m)
 }
 
 func shares(m map[string]float64) []Share {
@@ -541,6 +583,76 @@ type IndexedSeries struct {
 	Values []*float64 // aligned with Development.Dates; nil = no price yet
 }
 
+// devSel is a security in the development charts with its factor to the
+// base currency.
+type devSel struct {
+	sec    Security
+	factor float64
+}
+
+// devPick selects the securities of f that have transactions, prices and
+// a rate, and the price dates in f's range from each one's first buy on.
+func (b *book) devPick(f Filter) ([]devSel, map[string]bool) {
+	var picked []devSel
+	dates := map[string]bool{}
+	for _, sec := range b.secs {
+		fac, ok := b.conv.Factor(sec.Currency)
+		if !f.matches(sec) || len(b.txs[sec.ID]) == 0 || len(b.prices[sec.Symbol]) == 0 || !ok {
+			continue
+		}
+		picked = append(picked, devSel{sec, fac})
+		first := b.txs[sec.ID][0].Date
+		for _, p := range b.prices[sec.Symbol] {
+			if p.Date >= first && f.inRange(p.Date) {
+				dates[p.Date] = true
+			}
+		}
+	}
+	return picked, dates
+}
+
+// matches: sec has a symbol and is the filter's security or kind (if set).
+func (f Filter) matches(sec Security) bool {
+	return sec.Symbol != "" && (f.SecurityID == "" || sec.ID == f.SecurityID) && (f.Kind == "" || sec.Kind == f.Kind)
+}
+
+// inRange: date d lies in the filter's range.
+func (f Filter) inRange(d string) bool {
+	return (f.From == "" || d >= f.From) && (f.To == "" || d <= f.To)
+}
+
+// devAdd adds p's value and gains on each date of dev; ix is p's price
+// relative to its average buy price (ok: there is one).
+func (b *book) devAdd(dev *Development, p devSel) (ix IndexedSeries, ok bool) {
+	txs, divs, ps := b.txs[p.sec.ID], b.divs[p.sec.ID], b.prices[p.sec.Symbol]
+	avg := averageBuy(txs)
+	ix = IndexedSeries{Name: p.sec.Name, Values: make([]*float64, len(dev.Dates))}
+	di := 0
+	var divSum int64
+	for i, date := range dev.Dates {
+		for ; di < len(divs) && divs[di].Date <= date; di++ {
+			if c, ok := b.dividend(divs[di], p.sec); ok {
+				divSum += c
+			}
+		}
+		price, ok := PriceAt(ps, date)
+		if !ok {
+			continue
+		}
+		h := Apply(txs, date)
+		value := h.Held * price * p.factor
+		dev.Value[i] += value
+		dev.Unrealized[i] += value - float64(h.CostCents)/100*p.factor
+		dev.Realized[i] += float64(h.RealizedCents) / 100 * p.factor
+		dev.Dividends[i] += float64(divSum) / 100 * p.factor
+		if avg > 0 {
+			v := math.Round(price/avg*1000) / 10
+			ix.Values[i] = &v
+		}
+	}
+	return ix, avg > 0
+}
+
 // Development computes value and gain over time for a's securities.
 func (s *Service) Development(ctx context.Context, a account.Account, f Filter) (Development, error) {
 	b, err := s.load(ctx, a.ID, true)
@@ -548,63 +660,12 @@ func (s *Service) Development(ctx context.Context, a account.Account, f Filter) 
 		return Development{}, err
 	}
 	dev := Development{Base: s.Base, Securities: b.secs, Missing: b.miss}
-	type sel struct {
-		sec    Security
-		factor float64
-	}
-	var picked []sel
-	dates := map[string]bool{}
-	for _, sec := range b.secs {
-		if (f.SecurityID != "" && sec.ID != f.SecurityID) || (f.Kind != "" && sec.Kind != f.Kind) || sec.Symbol == "" {
-			continue
-		}
-		if len(b.txs[sec.ID]) == 0 || len(b.prices[sec.Symbol]) == 0 {
-			continue
-		}
-		fac, ok := b.conv.Factor(sec.Currency)
-		if !ok {
-			continue
-		}
-		picked = append(picked, sel{sec, fac})
-		first := b.txs[sec.ID][0].Date
-		for _, p := range b.prices[sec.Symbol] {
-			if p.Date >= first && (f.From == "" || p.Date >= f.From) && (f.To == "" || p.Date <= f.To) {
-				dates[p.Date] = true
-			}
-		}
-	}
+	picked, dates := b.devPick(f)
 	dev.Dates = sortedKeys(dates)
 	n := len(dev.Dates)
 	dev.Value, dev.Unrealized, dev.Realized, dev.Dividends = make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n)
 	for _, p := range picked {
-		txs, divs, ps := b.txs[p.sec.ID], b.divs[p.sec.ID], b.prices[p.sec.Symbol]
-		avg := averageBuy(txs)
-		ix := IndexedSeries{Name: p.sec.Name, Values: make([]*float64, n)}
-		di := 0
-		var divSum int64
-		for i, date := range dev.Dates {
-			for di < len(divs) && divs[di].Date <= date {
-				if c, ok := b.dividend(divs[di], p.sec); ok {
-					divSum += c
-				}
-				di++
-			}
-			price, ok := PriceAt(ps, date)
-			if !ok {
-				continue
-			}
-			h := Apply(txs, date)
-			value := h.Held * price * p.factor
-			dev.Value[i] += value
-			dev.Unrealized[i] += value - float64(h.CostCents)/100*p.factor
-			dev.Realized[i] += float64(h.RealizedCents) / 100 * p.factor
-			dev.Dividends[i] += float64(divSum) / 100 * p.factor
-			if avg > 0 {
-				v := math.Round(price/avg*1000) / 10
-				ix.Values[i] = &v
-			}
-		}
-		if avg > 0 {
+		if ix, ok := b.devAdd(&dev, p); ok {
 			dev.Indexed = append(dev.Indexed, ix)
 		}
 	}

@@ -436,6 +436,48 @@ func (f *fakeGoogle) provider(redirect string) *google.Provider {
 
 // TestPagesRender renders every page. With ALLMEND_HTML_DUMP set it writes
 // them there for the W3C validator (make validate, CI).
+// checkPage gets p and checks its status, that it has no inline style and
+// that a Kopie-zuerst page renders the same each time (the same data must
+// render the same HTML, or every visit would count as "newer"); covered
+// marks the Kopie-zuerst patterns seen. It returns the body.
+func (e *env) checkPage(t *testing.T, name string, p pageCase, copyFirst []string, covered map[int]bool) string {
+	t.Helper()
+	r, body := e.get(p.c, p.path)
+	if r.StatusCode != p.code {
+		t.Errorf("%s: status %d", name, r.StatusCode)
+	}
+	if strings.Contains(body, "style=") {
+		t.Errorf("%s: inline style violates the CSP", name)
+	}
+	path, _, _ := strings.Cut(p.path, "?")
+	for i, re := range copyFirst {
+		if p.code != 200 || !regexp.MustCompile(re).MatchString(path) {
+			continue
+		}
+		covered[i] = true
+		if strings.Contains(r.Header.Get("Cache-Control"), "no-store") {
+			continue // a one-time message: never kept as a copy
+		}
+		if _, again := e.get(p.c, p.path); again != body {
+			t.Errorf("%s: Kopie-zuerst page renders differently each time: %s", name, firstDiff(body, again))
+		}
+	}
+	return body
+}
+
+// dumpRunningGame also dumps the running game: both fleets placed.
+func (e *env) dumpRunningGame(t *testing.T, c *http.Client, game, dump string) {
+	t.Helper()
+	gid := strings.TrimPrefix(game, "/schiffe/")
+	g, _ := e.st.Schiffe().Get(context.Background(), gid)
+	_ = g.Place(g.PlayerA, schiffe.RandomFleet(mrand.New(mrand.NewPCG(1, 1)), 10, false), nil)
+	_ = g.Place(g.PlayerB, schiffe.RandomFleet(mrand.New(mrand.NewPCG(2, 2)), 10, false), nil)
+	g.Version++
+	_ = e.st.Schiffe().Save(context.Background(), g, g.Version-1)
+	_, running := e.get(c, game)
+	_ = os.WriteFile(filepath.Join(dump, "schiffe-spiel.html"), []byte(running), 0o600)
+}
+
 func TestPagesRender(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -522,42 +564,15 @@ func TestPagesRender(t *testing.T) {
 	copyFirst := webui.CopyFirstRegexps()
 	covered := map[int]bool{}
 	for name, p := range pages {
-		r, body := e.get(p.c, p.path)
-		if r.StatusCode != p.code {
-			t.Errorf("%s: status %d", name, r.StatusCode)
+		body := e.checkPage(t, name, p, copyFirst, covered)
+		if dump == "" {
+			continue
 		}
-		if strings.Contains(body, "style=") {
-			t.Errorf("%s: inline style violates the CSP", name)
+		if name == "schiffe-aufstellung" {
+			e.dumpRunningGame(t, p.c, game, dump)
 		}
-		// A Kopie-zuerst page is compared with its copy: the same data must
-		// render the same HTML, or every visit would count as "newer".
-		path, _, _ := strings.Cut(p.path, "?")
-		for i, re := range copyFirst {
-			if p.code == 200 && regexp.MustCompile(re).MatchString(path) {
-				covered[i] = true
-				if strings.Contains(r.Header.Get("Cache-Control"), "no-store") {
-					continue // a one-time message: never kept as a copy
-				}
-				if _, again := e.get(p.c, p.path); again != body {
-					t.Errorf("%s: Kopie-zuerst page renders differently each time: %s", name, firstDiff(body, again))
-				}
-			}
-		}
-		if name == "schiffe-aufstellung" && dump != "" {
-			// Also dump the running game: both fleets placed, a salvo fired.
-			gid := strings.TrimPrefix(game, "/schiffe/")
-			g, _ := e.st.Schiffe().Get(context.Background(), gid)
-			_ = g.Place(g.PlayerA, schiffe.RandomFleet(mrand.New(mrand.NewPCG(1, 1)), 10, false), nil)
-			_ = g.Place(g.PlayerB, schiffe.RandomFleet(mrand.New(mrand.NewPCG(2, 2)), 10, false), nil)
-			g.Version++
-			_ = e.st.Schiffe().Save(context.Background(), g, g.Version-1)
-			_, running := e.get(p.c, game)
-			_ = os.WriteFile(filepath.Join(dump, "schiffe-spiel.html"), []byte(running), 0o600)
-		}
-		if dump != "" {
-			if err := os.WriteFile(filepath.Join(dump, name+".html"), []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
+		if err := os.WriteFile(filepath.Join(dump, name+".html"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
 	for i, p := range webui.OfflineCopyFirst {
@@ -768,63 +783,93 @@ func TestSeitenRightsBelowParent(t *testing.T) {
 	e.post(admin, "/seiten", url.Values{"title": {"Geschenke"}, "body": {"x"}, "read": {"some"}, "write": {"some"}, "reader": {benID}})
 	gifts, _ := e.st.Pages().BySlug(ctx, "geschenke")
 
+	c := &seitenCase{e: e, ctx: ctx, admin: admin, ben: ben, mia: mia, benID: benID, miaID: miaID, gifts: gifts, follow: follow}
+	c.subpage(t)
+	c.narrowing(t)
+	c.moving(t)
+}
+
+// seitenCase is the setting of TestSeitenRightsBelowParent: Geschenke,
+// readable by the admin and Ben.
+type seitenCase struct {
+	e               *env
+	ctx             context.Context
+	admin, ben, mia *http.Client
+	benID, miaID    string
+	gifts           pages.Page
+	follow          func(c *http.Client, r *http.Response) string
+}
+
+// subpage: the subpage form offers only the parent's readers; wider is refused.
+func (c *seitenCase) subpage(t *testing.T) {
+	t.Helper()
 	// The subpage form offers only Geschenke's readers, no "everyone", and
 	// starts as wide as allowed.
-	_, body := e.get(ben, "/seiten/neu?unter=geschenke")
-	if strings.Contains(body, `value="all"`) || strings.Contains(body, miaID) || !strings.Contains(body, `<input type="hidden" name="read" value="some">`) {
+	_, body := c.e.get(c.ben, "/seiten/neu?unter=geschenke")
+	if strings.Contains(body, `value="all"`) || strings.Contains(body, c.miaID) || !strings.Contains(body, `<input type="hidden" name="read" value="some">`) {
 		t.Error("subpage form offers more than the parent's readers")
 	}
-	if adminAcc, _ := e.st.Accounts().ByEmail(ctx, adminEmail); !strings.Contains(body, `name="writer" value="`+adminAcc.ID+`" checked`) {
+	if adminAcc, _ := c.e.st.Accounts().ByEmail(c.ctx, adminEmail); !strings.Contains(body, `name="writer" value="`+adminAcc.ID+`" checked`) {
 		t.Error("subpage form does not start as wide as the parent allows")
 	}
 	// A wider request is refused with the narrowest allowed rights to check.
-	r, body := e.postBody(ben, "/seiten", url.Values{"parent": {gifts.ID}, "title": {"Liste"}, "body": {"x"}, "read": {"all"}, "write": {"all"}})
+	r, body := c.e.postBody(c.ben, "/seiten", url.Values{"parent": {c.gifts.ID}, "title": {"Liste"}, "body": {"x"}, "read": {"all"}, "write": {"all"}})
 	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "„Geschenke“ lesen dürfen") {
 		t.Fatalf("wider subpage: %d", r.StatusCode)
 	}
-	r = e.post(ben, "/seiten", url.Values{"parent": {gifts.ID}, "title": {"Liste"}, "body": {"x"}, "read": {"some"}, "write": {"some"}})
+	r = c.e.post(c.ben, "/seiten", url.Values{"parent": {c.gifts.ID}, "title": {"Liste"}, "body": {"x"}, "read": {"some"}, "write": {"some"}})
 	if r.Header.Get("Location") != "/seiten/liste" {
 		t.Fatalf("subpage: %d", r.StatusCode)
 	}
 	// The rights form of a subpage is limited the same way.
-	if _, body := e.get(ben, "/seiten/liste/rechte"); strings.Contains(body, `value="all"`) || strings.Contains(body, miaID) {
+	if _, body := c.e.get(c.ben, "/seiten/liste/rechte"); strings.Contains(body, `value="all"`) || strings.Contains(body, c.miaID) {
 		t.Error("rights form offers more than the parent's readers")
 	}
 
-	// Narrowing Geschenke would lock ben out of his own Liste: refused.
-	r, body = e.postBody(admin, "/seiten/geschenke/rechte", url.Values{"read": {"some"}, "write": {"some"}})
-	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Wer eine Unterseite angelegt hat") { // admin may not read Liste: no title
+}
+
+// narrowing the parent must not lock an owner out and narrows subpages along.
+func (c *seitenCase) narrowing(t *testing.T) {
+	t.Helper()
+	// Narrowing Geschenke would lock Ben out of his own Liste: refused.
+	r, body := c.e.postBody(c.admin, "/seiten/geschenke/rechte", url.Values{"read": {"some"}, "write": {"some"}})
+	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Wer eine Unterseite angelegt hat") { // the admin may not read Liste: no title
 		t.Fatalf("lock out: %d", r.StatusCode)
 	}
 	// Widening and narrowing again narrows the subpage along and says so.
-	e.post(admin, "/seiten/geschenke/rechte", url.Values{"read": {"all"}, "write": {"all"}})
-	e.post(ben, "/seiten/liste/rechte", url.Values{"read": {"all"}, "write": {"all"}})
-	r = e.post(admin, "/seiten/geschenke/rechte", url.Values{"read": {"some"}, "write": {"some"}, "reader": {benID}})
-	if body := follow(admin, r); !strings.Contains(body, "Angepasst") || !strings.Contains(body, "„Liste“") {
+	c.e.post(c.admin, "/seiten/geschenke/rechte", url.Values{"read": {"all"}, "write": {"all"}})
+	c.e.post(c.ben, "/seiten/liste/rechte", url.Values{"read": {"all"}, "write": {"all"}})
+	r = c.e.post(c.admin, "/seiten/geschenke/rechte", url.Values{"read": {"some"}, "write": {"some"}, "reader": {c.benID}})
+	if body := c.follow(c.admin, r); !strings.Contains(body, "Angepasst") || !strings.Contains(body, "„Liste“") {
 		t.Error("narrowed subpage not reported")
 	}
-	if p, _ := e.st.Pages().BySlug(ctx, "liste"); p.ReadAll || p.Audience().Has(miaID) {
+	if p, _ := c.e.st.Pages().BySlug(c.ctx, "liste"); p.ReadAll || p.Audience().Has(c.miaID) {
 		t.Errorf("subpage not narrowed: %+v", p)
 	}
 
+}
+
+// moving below a narrower page narrows it, for its owner only.
+func (c *seitenCase) moving(t *testing.T) {
+	t.Helper()
 	// Moving a public page below Geschenke narrows it, for its owner only.
-	e.post(ben, "/seiten", url.Values{"title": {"Offen"}, "body": {"x"}, "read": {"all"}, "write": {"all"}})
-	r = e.post(ben, "/seiten/offen/verschieben", url.Values{"ziel": {gifts.ID + "/"}, "zurueck": {"seite"}})
-	if body := follow(ben, r); r.Header.Get("Location") != "/seiten/offen" || !strings.Contains(body, "Verschoben.") || !strings.Contains(body, "Angepasst") {
+	c.e.post(c.ben, "/seiten", url.Values{"title": {"Offen"}, "body": {"x"}, "read": {"all"}, "write": {"all"}})
+	r := c.e.post(c.ben, "/seiten/offen/verschieben", url.Values{"ziel": {c.gifts.ID + "/"}, "zurueck": {"seite"}})
+	if body := c.follow(c.ben, r); r.Header.Get("Location") != "/seiten/offen" || !strings.Contains(body, "Verschoben.") || !strings.Contains(body, "Angepasst") {
 		t.Errorf("move by owner: %s", r.Header.Get("Location"))
 	}
-	if p, _ := e.st.Pages().BySlug(ctx, "offen"); p.ParentID != gifts.ID || p.ReadAll || p.Audience().Has(miaID) {
+	if p, _ := c.e.st.Pages().BySlug(c.ctx, "offen"); p.ParentID != c.gifts.ID || p.ReadAll || p.Audience().Has(c.miaID) {
 		t.Errorf("moved page not narrowed: %+v", p)
 	}
 	// Someone who may only edit the page cannot narrow it by moving.
-	e.post(ben, "/seiten/offen/verschieben", url.Values{"ziel": {"/"}, "zurueck": {"seite"}})
-	e.post(ben, "/seiten/offen/rechte", url.Values{"read": {"all"}, "write": {"all"}})
-	e.post(admin, "/seiten/geschenke/rechte", url.Values{"read": {"some"}, "write": {"some"}, "reader": {benID, miaID}})
-	r = e.post(mia, "/seiten/offen/verschieben", url.Values{"ziel": {gifts.ID + "/"}, "zurueck": {"seite"}})
-	if body := follow(mia, r); !strings.Contains(body, "Das darf nur, wer sie angelegt hat.") {
+	c.e.post(c.ben, "/seiten/offen/verschieben", url.Values{"ziel": {"/"}, "zurueck": {"seite"}})
+	c.e.post(c.ben, "/seiten/offen/rechte", url.Values{"read": {"all"}, "write": {"all"}})
+	c.e.post(c.admin, "/seiten/geschenke/rechte", url.Values{"read": {"some"}, "write": {"some"}, "reader": {c.benID, c.miaID}})
+	r = c.e.post(c.mia, "/seiten/offen/verschieben", url.Values{"ziel": {c.gifts.ID + "/"}, "zurueck": {"seite"}})
+	if body := c.follow(c.mia, r); !strings.Contains(body, "Das darf nur, wer sie angelegt hat.") {
 		t.Error("move by editor not explained")
 	}
-	if p, _ := e.st.Pages().BySlug(ctx, "offen"); p.ParentID != "" || !p.ReadAll {
+	if p, _ := c.e.st.Pages().BySlug(c.ctx, "offen"); p.ParentID != "" || !p.ReadAll {
 		t.Errorf("editor narrowed by moving: %+v", p)
 	}
 }
@@ -873,11 +918,11 @@ func TestMarkmapPage(t *testing.T) {
 	}
 	// the bundle seiten.js imports must exist (tools/markmap/build.sh names it)
 	_, js := e.get(admin, "/static/seiten.js")
-	m := regexp.MustCompile(`import\("(/static/vendor/markmap[^"]*\.js)"\)`).FindStringSubmatch(js)
+	m := regexp.MustCompile(`import\("\./(vendor/markmap[^"]*\.js)"\)`).FindStringSubmatch(js)
 	if m == nil {
 		t.Fatal("seiten.js imports no markmap bundle")
 	}
-	resp, err := http.Get(e.srv.URL + m[1])
+	resp, err := http.Get(e.srv.URL + "/static/" + m[1]) // relative to /static/seiten.js
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1115,25 +1160,48 @@ func TestSchiffeMines(t *testing.T) {
 	if _, body := e.get(lou, gamePath); strings.Count(body, `name="mine"`) != 3 || !strings.Contains(body, `class="sea setup"`) {
 		t.Fatal("setup form without three mines or setup board")
 	}
+	c := &minesCase{e: e, kim: kim, lou: lou, gamePath: gamePath}
+	form := c.setup(t)
+	c.place(t, form)
+	c.mineShot(t)
+}
+
+// minesCase is the setting of TestSchiffeMines: Lou challenged Kim to the
+// mines variant.
+type minesCase struct {
+	e        *env
+	kim, lou *http.Client
+	gamePath string
+}
+
+// setup refuses a fleet without mines and a mine on a ship; it returns a valid setup form.
+func (c *minesCase) setup(t *testing.T) url.Values {
+	t.Helper()
 	fleet := []schiffe.Ship{{Size: 5, X: 0, Y: 0, Horizontal: true}, {Size: 4, X: 0, Y: 2, Horizontal: true}, {Size: 4, X: 6, Y: 2, Horizontal: true},
 		{Size: 3, X: 0, Y: 4, Horizontal: true}, {Size: 3, X: 4, Y: 4, Horizontal: true}, {Size: 3, X: 8, Y: 4},
 		{Size: 2, X: 0, Y: 6, Horizontal: true}, {Size: 2, X: 3, Y: 6, Horizontal: true}, {Size: 2, X: 0, Y: 8, Horizontal: true}, {Size: 2, X: 3, Y: 8, Horizontal: true}}
 	form := fleetForm(fleet)
-	if r := e.post(lou, gamePath+"/aufstellung", form); r.StatusCode != http.StatusUnprocessableEntity {
+	if r := c.e.post(c.lou, c.gamePath+"/aufstellung", form); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("fleet without mines: %d", r.StatusCode)
 	}
 	form["mine"] = []string{"H10", "J10", "A1"}
-	r, body := e.postBody(lou, gamePath+"/aufstellung", form)
+	r, body := c.e.postBody(c.lou, c.gamePath+"/aufstellung", form)
 	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "überlappen bei A1") || !strings.Contains(body, `name="mine" value="A1"`) {
 		t.Errorf("mine on a ship: %d, entered setup kept: %v", r.StatusCode, strings.Contains(body, `name="mine" value="A1"`))
 	}
 	form["mine"] = []string{"H10", "J10", "J1"}
-	for _, c := range []*http.Client{lou, kim} {
-		if r := e.post(c, gamePath+"/aufstellung", form); r.StatusCode != http.StatusSeeOther {
+	return form
+}
+
+// place: both place their fleet; Lou may pick the firing ship and sees nothing of Kim's.
+func (c *minesCase) place(t *testing.T, form url.Values) {
+	t.Helper()
+	for _, player := range []*http.Client{c.lou, c.kim} {
+		if r := c.e.post(player, c.gamePath+"/aufstellung", form); r.StatusCode != http.StatusSeeOther {
 			t.Fatalf("place: %d", r.StatusCode)
 		}
 	}
-	_, body = e.get(lou, gamePath)
+	_, body := c.e.get(c.lou, c.gamePath)
 	if !strings.Contains(body, `name="schiff"`) || !strings.Contains(body, `value="9" checked`) {
 		t.Error("no gunner choice, or not the smallest ship preselected")
 	}
@@ -1141,31 +1209,36 @@ func TestSchiffeMines(t *testing.T) {
 	if strings.Contains(target, `class="mine"`) || strings.Contains(target, `class="ship"`) {
 		t.Error("opponent's mines or ships leak into the target sea")
 	}
-	if r := e.post(lou, gamePath+"/schuss", url.Values{"c": {"J10"}}); r.StatusCode != http.StatusUnprocessableEntity {
+}
+
+// mineShot: firing at a mine sinks the firing ship, both see it.
+func (c *minesCase) mineShot(t *testing.T) {
+	t.Helper()
+	if r := c.e.post(c.lou, c.gamePath+"/schuss", url.Values{"c": {"J10"}}); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("shot without ship: %d", r.StatusCode)
 	}
-	if r := e.post(lou, gamePath+"/schuss", url.Values{"c": {"J10"}, "schiff": {"x"}}); r.StatusCode != http.StatusUnprocessableEntity {
+	if r := c.e.post(c.lou, c.gamePath+"/schuss", url.Values{"c": {"J10"}, "schiff": {"x"}}); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("shot with bad ship: %d", r.StatusCode)
 	}
-	if r := e.post(lou, gamePath+"/schuss", url.Values{"c": {"J10"}, "schiff": {"0"}}); r.StatusCode != http.StatusSeeOther {
+	if r := c.e.post(c.lou, c.gamePath+"/schuss", url.Values{"c": {"J10"}, "schiff": {"0"}}); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("mine shot: %d", r.StatusCode)
 	}
-	if _, body := e.get(lou, gamePath); !strings.Contains(body, "J10: Seemine! Schlachtschiff gesunken") {
+	if _, body := c.e.get(c.lou, c.gamePath); !strings.Contains(body, "J10: Seemine! Schlachtschiff gesunken") {
 		t.Error("no message about the mine")
 	}
-	_, body = e.get(kim, gamePath)
+	_, body := c.e.get(c.kim, c.gamePath)
 	if !strings.Contains(body, `class="boom"`) || !strings.Contains(body, "Seemine! Schlachtschiff gesunken") {
 		t.Error("Kim does not see the exploded mine and the lost battleship")
 	}
 	// The mine is gone for Lou's battleship: Kim's view of Lou's sea shows it sunk.
-	target = body[strings.Index(body, `class="sea target"`):strings.Index(body, "Dein Meer")]
+	target := body[strings.Index(body, `class="sea target"`):strings.Index(body, "Dein Meer")]
 	if strings.Count(target, `class="sunk"`) != 5 {
 		t.Errorf("lost battleship not shown sunk: %d", strings.Count(target, `class="sunk"`))
 	}
-	if r := e.post(kim, gamePath+"/schuss", url.Values{"c": {"E10"}, "schiff": {"0"}}); r.StatusCode != http.StatusSeeOther {
+	if r := c.e.post(c.kim, c.gamePath+"/schuss", url.Values{"c": {"E10"}, "schiff": {"0"}}); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("kim: %d", r.StatusCode)
 	}
-	if _, body := e.get(lou, gamePath); strings.Contains(body, `name="schiff" value="0"`) || !strings.Contains(body, `name="schiff" value="1"`) {
+	if _, body := c.e.get(c.lou, c.gamePath); strings.Contains(body, `name="schiff" value="0"`) || !strings.Contains(body, `name="schiff" value="1"`) {
 		t.Error("lost ship offered, or ships afloat missing")
 	}
 }
@@ -1217,21 +1290,25 @@ func TestManifest(t *testing.T) {
 	if start.Path != "/" || scope.Path != "/" || m.Display != "standalone" {
 		t.Errorf("start %q scope %q display %q", start.Path, scope.Path, m.Display)
 	}
-	need := map[string]bool{"192x192 any": false, "512x512 any": false, "192x192 maskable": false, "512x512 maskable": false}
+	have := map[string]bool{}
 	for _, ic := range m.Icons {
-		u, _ := base.Parse(ic.Src)
-		r, _ := e.get(e.client(), u.Path)
-		if r.StatusCode != 200 || r.Header.Get("Content-Type") != ic.Type {
-			t.Errorf("icon %s: %d %q", ic.Src, r.StatusCode, r.Header.Get("Content-Type"))
-		}
-		if _, ok := need[ic.Sizes+" "+ic.Purpose]; ok {
-			need[ic.Sizes+" "+ic.Purpose] = true
-		}
+		e.checkIcon(t, base, ic.Src, ic.Type)
+		have[ic.Sizes+" "+ic.Purpose] = true
 	}
-	for k, ok := range need {
-		if !ok {
+	for _, k := range []string{"192x192 any", "512x512 any", "192x192 maskable", "512x512 maskable"} {
+		if !have[k] {
 			t.Errorf("no icon %s", k)
 		}
+	}
+}
+
+// checkIcon fetches the manifest icon src and checks its type.
+func (e *env) checkIcon(t *testing.T, base *url.URL, src, typ string) {
+	t.Helper()
+	u, _ := base.Parse(src)
+	r, _ := e.get(e.client(), u.Path)
+	if r.StatusCode != 200 || r.Header.Get("Content-Type") != typ {
+		t.Errorf("icon %s: %d %q", src, r.StatusCode, r.Header.Get("Content-Type"))
 	}
 }
 

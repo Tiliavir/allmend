@@ -5,8 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 )
+
+// tableName is what a table of ours is called.
+var tableName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // Counts returns the row count of every table in the database.
 func Counts(ctx context.Context, d *sql.DB) (map[string]int, error) {
@@ -28,8 +32,13 @@ func Counts(ctx context.Context, d *sql.DB) (map[string]int, error) {
 	}
 	out := map[string]int{}
 	for _, n := range names {
+		// A table name cannot be a bound argument; ours are plain
+		// identifiers, anything else is an error rather than quoted.
+		if !tableName.MatchString(n) {
+			return nil, fmt.Errorf("db.Counts: unexpected table name %q", n)
+		}
 		var c int
-		if err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM "`+n+`"`).Scan(&c); err != nil {
+		if err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM "`+n+`"`).Scan(&c); err != nil { // NOSONAR: n is a checked identifier from sqlite_master
 			return nil, fmt.Errorf("db.Counts %s: %w", n, err)
 		}
 		out[n] = c

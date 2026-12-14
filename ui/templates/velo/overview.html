@@ -16,7 +16,7 @@
 <div class="grid-3 velo-top">
 <section class="card chart-card" aria-labelledby="kurve">
 <h2 id="kurve">Kilometer übers Jahr{{if $d.BikeName}} · {{$d.BikeName}}{{end}}</h2>
-<div class="chart"><canvas id="velo-chart" aria-label="Kumulierte Kilometer {{$d.Year}} und {{sub $d.Year 1}}" role="img"></canvas></div>
+<div class="chart"><canvas id="velo-chart">Kumulierte Kilometer {{$d.Year}} und {{sub $d.Year 1}}</canvas></div>
 <script type="application/json" id="velo-data">{{$d.Chart}}</script>
 </section>
 {{if $d.ShowGoal}}<section class="card" aria-labelledby="ziel">

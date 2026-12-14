@@ -8,11 +8,14 @@ docs and issues; a new term or a conflict goes there in the same change.
 ## Non-negotiables
 
 - **No data loss.** Schema changes only as a new step in
-  `internal/migrations` (never edit a released step). Every step runs in the
+  `internal/migrations` (never edit a released step, not even for a lint or
+  Sonar finding: accept such findings in Sonar as "won't fix"). Every step runs in the
   one migration transaction after the automatic backup. Test the step with
   `allmend migrate --dry-run` against a copy of real data before release.
 - **No data leak.** Owned rows carry `owner_id`; repositories filter by the
-  acting account in SQL. Access per module is checked by `Server.Module`;
+  acting account in SQL. SQL put together from column lists or clauses
+  goes through `query`/`queryRow`/`exec` as `constSQL`: compile-time
+  constants only, values always bound (`TestSQLIsConstant`). Access per module is checked by `Server.Module`;
   the data scope (`account.Modules`, `account.Readable`) by the services.
   `internal/webui` uses services only, never their `Repo` (ADR
   services-only, `internal/archtest`). No PII in logs (account ids only,

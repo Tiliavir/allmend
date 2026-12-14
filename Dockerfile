@@ -17,7 +17,9 @@ RUN go mod download
 COPY . .
 COPY --from=vendor /src/ui/static/vendor ui/static/vendor
 # -buildvcs=false: no git in the builder image.
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -o /tmp/out/allmend ./cmd/allmend && mkdir -p /tmp/out/data
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -buildvcs=false -o /tmp/out/allmend ./cmd/allmend \
+ && mkdir -p /tmp/out/data
 
 # Runtime — distroless, no shell. Time zone data is embedded in the binary.
 FROM gcr.io/distroless/static:nonroot

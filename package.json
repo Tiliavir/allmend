@@ -2,7 +2,10 @@
   "name": "allmend-e2e",
   "private": true,
   "type": "module",
-  "scripts": {},
+  "scripts": {
+    "lint:js": "biome ci",
+    "e2e": "playwright test"
+  },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@playwright/test": "1.65.2"

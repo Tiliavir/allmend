@@ -4,7 +4,7 @@
 {{template "ortenav" $d.Tab}}
 <p class="muted">{{template "range" $l}} · {{len $d.Places}} Orte{{if $l.SourceFile}} · aus {{$l.SourceFile}}{{end}}{{if not $d.Own}} · {{$d.Person}}{{end}}</p>
 {{if $l.Description}}<p class="pre">{{$l.Description}}</p>{{end}}
-<div class="card"><div class="map" id="karte" role="img" aria-label="Karte mit {{len $d.Places}} Orten{{if $l.TrackCount}} und Track{{end}}"></div>
+<div class="card"><section class="map" id="karte" aria-label="Karte mit {{len $d.Places}} Orten{{if $l.TrackCount}} und Track{{end}}"></section>
 {{if and $d.Own (not $l.MissingRange)}}<p class="small">{{if $d.Verlauf}}<a href="/orte/reisen/{{$l.ID}}">Verlauf ausblenden</a>{{else}}<a href="/orte/reisen/{{$l.ID}}?verlauf=1">Meinen Verlauf in diesem Zeitraum zeigen</a>{{end}} <span class="muted">(nur für dich, gestrichelt)</span></p>{{end}}</div>
 <script type="application/json" id="karte-daten">{{$d.Map}}</script>
 {{if $d.Places}}<div class="card"><ul class="list">{{range $d.Places}}<li><span>{{.Name}}</span>{{if .Description}}<span class="muted small">{{.Description}}</span>{{end}}</li>{{end}}</ul></div>{{end}}

@@ -148,7 +148,7 @@ func (s *Server) agCreateGroup(w http.ResponseWriter, r *http.Request, a account
 		s.fail(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/ausgaben/"+g.ID, "Gruppe „"+g.Name+"“ angelegt.")
+	s.redirect(w, r, pathAusgaben+g.ID, "Gruppe „"+g.Name+"“ angelegt.")
 }
 
 // ── edit group ────────────────────────────────────────
@@ -201,7 +201,7 @@ func (s *Server) agSaveGroup(w http.ResponseWriter, r *http.Request, a account.A
 		s.agErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/ausgaben/"+g.ID, "Gruppe gespeichert.")
+	s.redirect(w, r, pathAusgaben+g.ID, "Gruppe gespeichert.")
 }
 
 // ── group page ────────────────────────────────────────
@@ -559,7 +559,6 @@ type agDeletedData struct {
 // agParseSplit reads the "für wen" fields; amount is the parsed total.
 func agParseSplit(r *http.Request, g ausgaben.Group, amount int64, payer string) (agSplit, []ausgaben.Share, []string) {
 	sp := agSplit{Mode: r.PostFormValue("aufteilung"), For: map[string]bool{}, Amounts: map[string]string{}}
-	var probs []string
 	for _, id := range r.PostForm["fuer"] {
 		if !g.IsMember(id) {
 			return sp, nil, []string{"Unbekannte Person bei „Für wen“"}
@@ -571,28 +570,40 @@ func agParseSplit(r *http.Request, g ausgaben.Group, amount int64, payer string)
 	}
 	switch sp.Mode {
 	case "gleich":
-		var ids []string
-		for _, m := range g.Members {
-			if sp.For[m] {
-				ids = append(ids, m)
-			}
-		}
-		return sp, ausgaben.Equal(g, amount, payer, ids), nil
+		return sp, ausgaben.Equal(g, amount, payer, sp.chosen(g)), nil
 	case "betraege":
-		var shares []ausgaben.Share
-		for _, m := range g.Members {
-			n, err := parseMoney(sp.Amounts[m])
-			if err != nil {
-				probs = append(probs, fmt.Sprintf("Anteil „%s“ ist kein gültiger Betrag", sp.Amounts[m]))
-				continue
-			}
-			if n > 0 {
-				shares = append(shares, ausgaben.Share{AccountID: m, Amount: n})
-			}
-		}
+		shares, probs := sp.shares(g)
 		return sp, shares, probs
 	}
 	return sp, nil, []string{"Aufteilung wählen"}
+}
+
+// chosen are the members ticked for an equal split, in member order.
+func (sp agSplit) chosen(g ausgaben.Group) []string {
+	var ids []string
+	for _, m := range g.Members {
+		if sp.For[m] {
+			ids = append(ids, m)
+		}
+	}
+	return ids
+}
+
+// shares are the amounts entered per member; invalid ones are problems.
+func (sp agSplit) shares(g ausgaben.Group) ([]ausgaben.Share, []string) {
+	var shares []ausgaben.Share
+	var probs []string
+	for _, m := range g.Members {
+		n, err := parseMoney(sp.Amounts[m])
+		if err != nil {
+			probs = append(probs, fmt.Sprintf("Anteil „%s“ ist kein gültiger Betrag", sp.Amounts[m]))
+			continue
+		}
+		if n > 0 {
+			shares = append(shares, ausgaben.Share{AccountID: m, Amount: n})
+		}
+	}
+	return shares, probs
 }
 
 func (s *Server) agSave(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -652,7 +663,7 @@ func (s *Server) agSave(w http.ResponseWriter, r *http.Request, a account.Accoun
 		s.agErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/ausgaben/"+g.ID, "Gespeichert.")
+	s.redirect(w, r, pathAusgaben+g.ID, "Gespeichert.")
 }
 
 func (s *Server) agDelete(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -664,14 +675,14 @@ func (s *Server) agDelete(w http.ResponseWriter, r *http.Request, a account.Acco
 	g := r.PathValue("g")
 	err = s.Ausgaben.DeleteEntry(r.Context(), a, g, r.PathValue("e"), v)
 	if errors.Is(err, ausgaben.ErrConflict) {
-		s.redirect(w, r, "/ausgaben/"+g+"/eintraege/"+r.PathValue("e"), "Der Eintrag wurde inzwischen geändert – bitte prüfen und nochmals löschen.")
+		s.redirect(w, r, pathAusgaben+g+"/eintraege/"+r.PathValue("e"), "Der Eintrag wurde inzwischen geändert – bitte prüfen und nochmals löschen.")
 		return
 	}
 	if err != nil {
 		s.agErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/ausgaben/"+g, "Gelöscht.")
+	s.redirect(w, r, pathAusgaben+g, "Gelöscht.")
 }
 
 // ── recurring ─────────────────────────────────────────
@@ -773,7 +784,7 @@ func (s *Server) agRecSave(w http.ResponseWriter, r *http.Request, a account.Acc
 		s.agErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/ausgaben/"+g.ID, "Gespeichert. Fällige Monate werden beim Öffnen der Gruppe gebucht.")
+	s.redirect(w, r, pathAusgaben+g.ID, "Gespeichert. Fällige Monate werden beim Öffnen der Gruppe gebucht.")
 }
 
 func (s *Server) agRecDelete(w http.ResponseWriter, r *http.Request, a account.Account) {
@@ -785,14 +796,14 @@ func (s *Server) agRecDelete(w http.ResponseWriter, r *http.Request, a account.A
 	g := r.PathValue("g")
 	err = s.Ausgaben.DeleteRecurring(r.Context(), a, g, r.PathValue("r"), v)
 	if errors.Is(err, ausgaben.ErrConflict) {
-		s.redirect(w, r, "/ausgaben/"+g+"/wiederkehrend/"+r.PathValue("r"), "Inzwischen geändert oder gebucht – bitte nochmals beenden.")
+		s.redirect(w, r, pathAusgaben+g+"/wiederkehrend/"+r.PathValue("r"), "Inzwischen geändert oder gebucht – bitte nochmals beenden.")
 		return
 	}
 	if err != nil {
 		s.agErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/ausgaben/"+g, "Beendet. Bereits gebuchte Einträge bleiben.")
+	s.redirect(w, r, pathAusgaben+g, "Beendet. Bereits gebuchte Einträge bleiben.")
 }
 
 // ── import ────────────────────────────────────────────
@@ -807,7 +818,7 @@ func (s *Server) agImport(w http.ResponseWriter, r *http.Request, a account.Acco
 	r.Body = http.MaxBytesReader(w, r.Body, maxSplitwiseUpload)
 	f, _, err := r.FormFile("datei")
 	if err != nil {
-		s.redirect(w, r, "/ausgaben/"+g.ID, "Keine Datei erhalten (höchstens 10 MB).")
+		s.redirect(w, r, pathAusgaben+g.ID, "Keine Datei erhalten (höchstens 10 MB).")
 		return
 	}
 	defer func() { _ = f.Close() }()
@@ -815,11 +826,11 @@ func (s *Server) agImport(w http.ResponseWriter, r *http.Request, a account.Acco
 	for _, m := range g.Members {
 		n := strings.TrimSpace(r.PostFormValue("name_" + m))
 		if n == "" {
-			s.redirect(w, r, "/ausgaben/"+g.ID, "Import abgebrochen: für jede Person den Namen aus Splitwise angeben.")
+			s.redirect(w, r, pathAusgaben+g.ID, "Import abgebrochen: für jede Person den Namen aus Splitwise angeben.")
 			return
 		}
 		if _, dup := names[n]; dup {
-			s.redirect(w, r, "/ausgaben/"+g.ID, "Import abgebrochen: zwei Personen mit demselben Namen „"+n+"“.")
+			s.redirect(w, r, pathAusgaben+g.ID, "Import abgebrochen: zwei Personen mit demselben Namen „"+n+"“.")
 			return
 		}
 		names[n] = m
@@ -834,16 +845,16 @@ func (s *Server) agImport(w http.ResponseWriter, r *http.Request, a account.Acco
 			more = fmt.Sprintf(" … und %d weitere.", len(ps)-8)
 			ps = ps[:8]
 		}
-		s.redirect(w, r, "/ausgaben/"+g.ID, "Import abgebrochen, nichts gespeichert: "+strings.Join(ps, ". ")+"."+more)
+		s.redirect(w, r, pathAusgaben+g.ID, "Import abgebrochen, nichts gespeichert: "+strings.Join(ps, ". ")+"."+more)
 		return
 	}
 	if errors.Is(err, ausgaben.ErrNotEmpty) {
-		s.redirect(w, r, "/ausgaben/"+g.ID, "Import abgebrochen: die Gruppe hat schon Einträge. Importiere nur in eine neue, leere Gruppe.")
+		s.redirect(w, r, pathAusgaben+g.ID, "Import abgebrochen: die Gruppe hat schon Einträge. Importiere nur in eine neue, leere Gruppe.")
 		return
 	}
 	if err != nil {
 		s.agErr(w, r, err)
 		return
 	}
-	s.redirect(w, r, "/ausgaben/"+g.ID, strconv.Itoa(n)+" Einträge importiert.")
+	s.redirect(w, r, pathAusgaben+g.ID, strconv.Itoa(n)+" Einträge importiert.")
 }

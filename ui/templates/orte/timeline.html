@@ -6,11 +6,11 @@
 <form class="filters" method="get" action="/orte/verlauf">
 <label>Tag (Ortszeit)<input type="date" name="tag" value="{{$d.Day}}" min="{{index $d.Days 0}}" max="{{index $d.Days (sub (len $d.Days) 1)}}"></label>
 <button class="button secondary" type="submit">Anzeigen</button>
-{{if $d.Prev}}<a class="button secondary" href="/orte/verlauf?tag={{$d.Prev}}" aria-label="Vorheriger Tag mit Daten">← {{dateDE $d.Prev}}</a>{{end}}
-{{if $d.Next}}<a class="button secondary" href="/orte/verlauf?tag={{$d.Next}}" aria-label="Nächster Tag mit Daten">{{dateDE $d.Next}} →</a>{{end}}
+{{if $d.Prev}}<a class="button secondary" href="/orte/verlauf?tag={{$d.Prev}}" title="Vorheriger Tag mit Daten"><span aria-hidden="true">←</span> {{dateDE $d.Prev}}</a>{{end}}
+{{if $d.Next}}<a class="button secondary" href="/orte/verlauf?tag={{$d.Next}}" title="Nächster Tag mit Daten">{{dateDE $d.Next}} <span aria-hidden="true">→</span></a>{{end}}
 </form>
 <p class="muted small">{{day $d.Day}} · {{$d.Points}} Punkte · {{len $d.Stays}} Aufenthalte</p>
-<div class="card"><div class="map" id="karte" role="img" aria-label="Weg am {{dateDE $d.Day}}"></div></div>
+<div class="card"><section class="map" id="karte" aria-label="Weg am {{dateDE $d.Day}}"></section></div>
 <script type="application/json" id="karte-daten">{{$d.Map}}</script>
 {{if $d.Stays}}<div class="card"><ul class="list">{{range $d.Stays}}<li><span>{{if .Label}}{{.Label}}{{else}}Aufenthalt <span class="muted small">{{.Where}}</span>{{end}}</span><span class="muted">{{.From}} – {{.To}}</span></li>
 {{end}}</ul></div>{{end}}

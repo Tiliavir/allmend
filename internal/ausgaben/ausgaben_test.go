@@ -271,12 +271,7 @@ func TestCategories(t *testing.T) {
 	for _, m := range Mains {
 		for _, s := range m.Subs {
 			n++
-			if got, ok := MainOf(s.Key); !ok || got.Key != m.Key {
-				t.Errorf("%s: main %v", s.Key, got.Key)
-			}
-			if got, ok := FromSplitwise(s.Splitwise); !ok || got.Key != s.Key {
-				t.Errorf("%s: splitwise %q", s.Key, s.Splitwise)
-			}
+			checkSub(t, m, s)
 		}
 	}
 	if n != 43 {
@@ -285,14 +280,21 @@ func TestCategories(t *testing.T) {
 	if _, ok := Category("Essen"); ok {
 		t.Error("free text accepted as category")
 	}
-	if s, _ := FromSplitwise("Home"); s.Key != "home_other" {
-		t.Errorf("Home -> %q", s.Key)
+	for name, want := range map[string]string{"Home": "home_other", "Life - Other": "life_other", "Uncategorized": "general"} {
+		if s, _ := FromSplitwise(name); s.Key != want {
+			t.Errorf("%s -> %q", name, s.Key)
+		}
 	}
-	if s, _ := FromSplitwise("Life - Other"); s.Key != "life_other" {
-		t.Errorf("Life - Other -> %q", s.Key)
+}
+
+// checkSub checks that s maps to its main category and from its Splitwise name.
+func checkSub(t *testing.T, m Main, s Sub) {
+	t.Helper()
+	if got, ok := MainOf(s.Key); !ok || got.Key != m.Key {
+		t.Errorf("%s: main %v", s.Key, got.Key)
 	}
-	if s, _ := FromSplitwise("Uncategorized"); s.Key != "general" {
-		t.Errorf("Uncategorized -> %q", s.Key)
+	if got, ok := FromSplitwise(s.Splitwise); !ok || got.Key != s.Key {
+		t.Errorf("%s: splitwise %q", s.Key, s.Splitwise)
 	}
 }
 

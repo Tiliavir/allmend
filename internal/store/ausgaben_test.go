@@ -56,7 +56,15 @@ func TestAusgabenGroupsAndEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Kim is no member: sees nothing, changes nothing.
+	kimIsNoMember(t, s, svc, kim, g, e)
+	saved := editsConflict(t, svc, anna, ben, g, e)
+	deleteAndImport(t, s, svc, anna, ben, g, saved)
+}
+
+// kimIsNoMember: Kim sees nothing and changes nothing of the group.
+func kimIsNoMember(t *testing.T, s *store.Store, svc *ausgaben.Service, kim account.Account, g ausgaben.Group, e ausgaben.Entry) {
+	t.Helper()
+	ctx := context.Background()
 	if gs, _ := svc.Repo.Groups(ctx, kim.ID); len(gs) != 0 {
 		t.Error("kim sees the group")
 	}
@@ -74,7 +82,13 @@ func TestAusgabenGroupsAndEntries(t *testing.T) {
 	if err := svc.DeleteEntry(ctx, kim, g.ID, e.ID, e.Version); !errors.Is(err, ausgaben.ErrNotFound) {
 		t.Errorf("kim deletes: %v", err)
 	}
-	// Anna edits; a stale version conflicts.
+}
+
+// editsConflict: Anna edits; a stale version conflicts. It returns the edit.
+func editsConflict(t *testing.T, svc *ausgaben.Service, anna, ben account.Account, g ausgaben.Group, e ausgaben.Entry) ausgaben.Entry {
+	t.Helper()
+	ctx := context.Background()
+	e2 := e
 	e2.Description = "Wochenmarkt"
 	saved, err := svc.SaveEntry(ctx, anna, e2)
 	if err != nil {
@@ -93,6 +107,15 @@ func TestAusgabenGroupsAndEntries(t *testing.T) {
 	if len(v.Transfers) != 1 || v.Transfers[0] != (ausgaben.Transfer{From: "anna", To: "ben", Amount: 920, Currency: "EUR"}) {
 		t.Fatalf("transfers %+v", v.Transfers)
 	}
+	return saved
+}
+
+// deleteAndImport: the import refuses a group with entries; deleting keeps
+// the row but hides it; empty again, the import works. The database
+// refuses a share for someone outside the group.
+func deleteAndImport(t *testing.T, s *store.Store, svc *ausgaben.Service, anna, ben account.Account, g ausgaben.Group, saved ausgaben.Entry) {
+	t.Helper()
+	ctx := context.Background()
 	// The import refuses a group with entries.
 	if _, err := svc.Import(ctx, anna, g.ID, strings.NewReader(swExport), map[string]string{"A": "anna", "B": "ben"}); !errors.Is(err, ausgaben.ErrNotEmpty) {
 		t.Errorf("import into used group: %v", err)
