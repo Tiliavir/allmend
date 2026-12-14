@@ -92,6 +92,12 @@ async function reached(ok, started) {
   await (ok ? meta.del("unreachable") : meta.set("unreachable", true));
 }
 
+// note records reachability in the background; a failed write only makes
+// the next guess less exact, so it is logged, not passed on.
+function note(ok, started) {
+  reached(ok, started).catch((e) => console.error("allmend: reachability", e));
+}
+
 // ── lifecycle ───────────────────────────────────────────────────────────
 
 self.addEventListener("install", (event) => {
@@ -101,9 +107,8 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
-      for (const name of await caches.keys()) {
-        if (name !== PAGES) await caches.delete(name);
-      }
+      const old = (await caches.keys()).filter((name) => name !== PAGES);
+      await Promise.all(old.map((name) => caches.delete(name)));
       await self.clients.claim();
     })(),
   );
@@ -118,17 +123,28 @@ async function precache() {
   } catch {
     // offline during install: the assets come with the next visit
   }
-  for (const path of CONFIG.pages) {
-    try {
-      const res = await fetch(path, { credentials: "same-origin", cache: "no-store", headers: { [BACKGROUND]: "1" } });
-      const konto = res.headers.get(KONTO);
-      if (res.status === 200 && konto) {
-        await cache.put(path, res);
-        await meta.set("konto", konto);
-      }
-    } catch {
-      // offline during install: the pages come with the next visit
+  await Promise.all(CONFIG.pages.map((path) => precachePage(cache, path)));
+}
+
+async function precachePage(cache, path) {
+  try {
+    const res = await fetch(path, { credentials: "same-origin", cache: "no-store", headers: { [BACKGROUND]: "1" } });
+    const konto = res.headers.get(KONTO);
+    if (res.status === 200 && konto) {
+      await cache.put(path, res);
+      await meta.set("konto", konto);
     }
+  } catch {
+    // offline during install: the pages come with the next visit
+  }
+}
+
+// inOrder runs step for each item, one after another, never in parallel:
+// the outbox must be replayed in order, and refreshing copies spares a weak
+// connection. It stops when step returns false.
+async function inOrder(items, step) {
+  for (const item of items) {
+    if ((await step(item)) === false) return; // NOSONAR: sequential on purpose, see above
   }
 }
 
@@ -174,8 +190,8 @@ function server(...args) {
     },
   );
   res.then(
-    () => reached(true, started),
-    (e) => e instanceof Unreachable && reached(false, started),
+    () => note(true, started),
+    (e) => e instanceof Unreachable && note(false, started),
   );
   return res;
 }
@@ -187,7 +203,7 @@ async function within(res, ms) {
   const started = Date.now();
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
-      reached(false, started);
+      note(false, started);
       reject(new Unreachable("timeout"));
     }, ms);
   });
@@ -336,27 +352,30 @@ function refreshAll() {
   refreshing ??= (async () => {
     const cache = await pagesCache();
     if (!cache) return;
-    for (const req of await cache.keys()) {
-      if (!isPage(req)) continue;
-      const since = drops;
-      let res;
-      try {
-        // Allmend-Hintergrund: nobody looks at it, so it is no visit (Ausgaben marks).
-        res = await within(
-          server(req.url, { credentials: "same-origin", cache: "no-store", redirect: "manual", headers: { [BACKGROUND]: "1" } }),
-          await wait(),
-        );
-      } catch (e) {
-        if (e instanceof Unreachable) return;
-        throw e;
-      }
-      if (keepable(res)) await remember(req.url, res, since);
-      else if (since === drops) await cache.delete(req);
-    }
+    await inOrder((await cache.keys()).filter(isPage), (req) => refreshCopy(cache, req));
   })().finally(() => {
     refreshing = null;
   });
   return refreshing;
+}
+
+// refreshCopy renews one copy; false when the server is unreachable.
+async function refreshCopy(cache, req) {
+  const since = drops;
+  let res;
+  try {
+    // Allmend-Hintergrund: nobody looks at it, so it is no visit (Ausgaben marks).
+    res = await within(
+      server(req.url, { credentials: "same-origin", cache: "no-store", redirect: "manual", headers: { [BACKGROUND]: "1" } }),
+      await wait(),
+    );
+  } catch (e) {
+    if (e instanceof Unreachable) return false;
+    throw e;
+  }
+  if (keepable(res)) await remember(req.url, res, since);
+  else if (since === drops) await cache.delete(req);
+  return true;
 }
 
 // dropModule removes the copies of the module that path belongs to
@@ -367,10 +386,11 @@ async function dropModule(path) {
   const run = (async () => {
     const cache = await pagesCache();
     if (!cache) return;
-    for (const req of await cache.keys()) {
+    const inModule = (req) => {
       const p = new URL(req.url).pathname;
-      if (isPage(req) && (p === prefix || p.startsWith(`${prefix}/`))) await cache.delete(req);
-    }
+      return isPage(req) && (p === prefix || p.startsWith(`${prefix}/`));
+    };
+    await Promise.all((await cache.keys()).filter(inModule).map((req) => cache.delete(req)));
   })();
   dropping = dropping.then(() => run).catch(() => {});
   await run;
@@ -477,43 +497,47 @@ async function send() {
   const konto = await meta.get("konto");
   let result = "ok";
   const changed = new Set(); // modules whose data the transfer changed
-  for (const e of await outbox.all()) {
-    if (e.state !== "wartet" || e.konto !== konto) continue;
-    let res;
-    try {
-      // No time limit: a second send of the same key must never overlap a slow first one.
-      res = await server(e.url, {
-        method: "POST",
-        body: e.body,
-        headers: { "Content-Type": e.type, "Allmend-Vorgang": e.key, [KONTO]: e.konto },
-        redirect: "manual",
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-    } catch (err) {
-      if (!(err instanceof Unreachable)) throw err;
-      result = "offline";
-      break;
-    }
-    if (res.type === "opaqueredirect") {
-      await outbox.del(e.id);
-      changed.add(await dropModule(new URL(e.url).pathname));
-      continue;
-    }
-    if (res.status === 401) {
-      result = "anmelden";
-      break;
-    }
-    e.state = "abgelehnt";
-    e.status = res.status;
-    e.html = await res.text();
-    await outbox.put(e);
-  }
+  const waiting = (await outbox.all()).filter((e) => e.state === "wartet" && e.konto === konto);
+  await inOrder(waiting, async (e) => {
+    result = await sendEntry(e, changed);
+    return result === "ok";
+  });
   await notify(result);
   if (changed.size > 0) {
     for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ type: "geaendert", modules: [...changed] });
   }
   return result;
+}
+
+// sendEntry transfers one entry: "ok" when it went through or was rejected
+// (go on), "offline" or "anmelden" (stop; it stays waiting).
+async function sendEntry(e, changed) {
+  let res;
+  try {
+    // No time limit: a second send of the same key must never overlap a slow first one.
+    res = await server(e.url, {
+      method: "POST",
+      body: e.body,
+      headers: { "Content-Type": e.type, "Allmend-Vorgang": e.key, [KONTO]: e.konto },
+      redirect: "manual",
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } catch (err) {
+    if (!(err instanceof Unreachable)) throw err;
+    return "offline";
+  }
+  if (res.type === "opaqueredirect") {
+    await outbox.del(e.id);
+    changed.add(await dropModule(new URL(e.url).pathname));
+    return "ok";
+  }
+  if (res.status === 401) return "anmelden";
+  e.state = "abgelehnt";
+  e.status = res.status;
+  e.html = await res.text();
+  await outbox.put(e);
+  return "ok";
 }
 
 async function summary(result) {
@@ -557,13 +581,25 @@ async function entryAnswer(id) {
   return new Response(e.html, { status: 200, headers });
 }
 
+// ownURL is url if it points to Allmend itself; anything else is an error,
+// so a message can never make the service worker fetch a foreign address.
+function ownURL(url) {
+  const u = new URL(String(url), self.location.origin);
+  if (u.origin !== self.location.origin) throw new Error(`foreign url ${u.origin}`);
+  return u.href;
+}
+
 // Messages from offline.js: {type: "replay" | "status" | "discard", id}.
 self.addEventListener("message", (event) => {
   const port = event.ports[0];
+  if (event.origin !== self.location.origin) {
+    port?.postMessage({ type: "error", message: "foreign origin" });
+    return;
+  }
   const msg = event.data ?? {};
   const work = (async () => {
     if (msg.type === "replay") return summary(await replay());
-    if (msg.type === "check") return check(String(msg.url));
+    if (msg.type === "check") return check(ownURL(msg.url));
     if (msg.type === "refresh") {
       await refreshAll();
       return { type: "refreshed" };

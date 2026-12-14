@@ -2,12 +2,13 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { type Page, request } from "@playwright/test";
 
 export const adminEmail = "admin@example.org";
 export const adminPassword = "e2e-password-0123";
-const bin = ".cache/e2e/allmend";
+// Absolute, so starting it never searches PATH.
+const bin = resolve(".cache/e2e/allmend");
 
 // Never leave a server behind.
 const running = new Set<ChildProcess>();
@@ -19,7 +20,7 @@ process.once("exit", () => {
 export class Allmend {
   readonly url: string;
   private readonly dir = mkdtempSync(join(tmpdir(), "allmend-e2e-"));
-  private readonly hash = execFileSync(bin, ["hashpw"], { input: `${adminPassword}\n` })
+  private readonly hash = execFileSync(bin, ["hashpw"], { input: `${adminPassword}\n`, env: {} })
     .toString()
     .trim();
   private proc: ChildProcess | undefined;
@@ -31,11 +32,11 @@ export class Allmend {
   async start(): Promise<void> {
     await this.blackHole?.();
     this.blackHole = undefined;
-    if (this.proc && this.proc.exitCode === null) return;
+    if (this.proc?.exitCode === null) return;
     this.proc = spawn(bin, [], {
       stdio: ["ignore", "ignore", "inherit"],
+      // Only what the server needs; nothing inherited.
       env: {
-        ...process.env,
         ALLMEND_ADDR: `127.0.0.1:${this.port}`,
         ALLMEND_DATA_DIR: this.dir,
         ALLMEND_SECURE_COOKIE: "false",
@@ -46,21 +47,25 @@ export class Allmend {
     const p = this.proc;
     running.add(p);
     p.once("exit", () => running.delete(p));
-    for (let i = 0; i < 100 && p.exitCode === null; i++) {
-      try {
-        if ((await fetch(`${this.url}/health`)).ok) return;
-      } catch {
-        // not up yet
-      }
-      await new Promise((r) => setTimeout(r, 100));
+    await this.waitUp(p, 100);
+  }
+
+  /** waitUp polls /health every 100 ms, at most tries times. */
+  private async waitUp(p: ChildProcess, tries: number): Promise<void> {
+    if (p.exitCode !== null || tries === 0) throw new Error("allmend did not start");
+    try {
+      if ((await fetch(`${this.url}/health`)).ok) return;
+    } catch {
+      // not up yet
     }
-    throw new Error("allmend did not start");
+    await new Promise((r) => setTimeout(r, 100));
+    return this.waitUp(p, tries - 1);
   }
 
   /** stop makes the server unreachable (connection refused), like a NAS that is off. */
   async stop(): Promise<void> {
     const p = this.proc;
-    if (!p || p.exitCode !== null) return;
+    if (p?.exitCode !== null) return;
     const done = new Promise((r) => p.once("exit", r));
     p.kill("SIGTERM");
     await done;

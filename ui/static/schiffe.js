@@ -42,11 +42,11 @@ if (sea && setupForm) {
   const parse = (v) => {
     const m = /^([A-La-l])(\d{1,2})$/.exec(v.trim());
     if (!m) return null;
-    const x = m[1].toUpperCase().charCodeAt(0) - 65;
+    const x = m[1].toUpperCase().codePointAt(0) - 65;
     const y = Number(m[2]) - 1;
     return x < n && y >= 0 && y < n ? { x, y } : null;
   };
-  const coord = (x, y) => String.fromCharCode(65 + x) + (y + 1);
+  const coord = (x, y) => String.fromCodePoint(65 + x) + (y + 1);
 
   // Objects in form order: ships (start + direction), then mines.
   const starts = [...setupForm.querySelectorAll("input[name=start]")];

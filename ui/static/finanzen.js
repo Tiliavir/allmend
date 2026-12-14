@@ -12,8 +12,10 @@ const surface = v("--surface");
 
 // Same number style as the server: Swiss for CHF, German otherwise.
 const locale = (unit) => (unit === "CHF" ? "de-CH" : "de-DE");
-const fmt = (unit, digits) => (n) =>
-  n == null ? "–" : `${n.toLocaleString(locale(unit), { maximumFractionDigits: digits })}${unit ? ` ${unit}` : ""}`;
+const fmt = (unit, digits) => {
+  const suffix = unit ? ` ${unit}` : "";
+  return (n) => (n == null ? "–" : n.toLocaleString(locale(unit), { maximumFractionDigits: digits }) + suffix);
+};
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 const day = (s) => (isoDate.test(s) ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : s);
 const month = (s) =>
@@ -26,11 +28,13 @@ for (const canvas of document.querySelectorAll("canvas[data-chart]")) {
   const bar = d.type === "bar";
   const single = d.series.length === 1;
   const color = (i) => (single && !bar ? v("--accent") : palette[i % palette.length]);
+  // A filled line gets its colour at 15 % alpha (hex + 26).
+  const fillColor = (s, i) => (!bar && s.fill ? `${color(i)}26` : color(i));
   const datasets = d.series.map((s, i) => ({
     label: s.label,
     data: s.data,
     borderColor: color(i),
-    backgroundColor: bar ? color(i) : s.fill ? `${color(i)}26` : color(i), // hex + 15 % alpha
+    backgroundColor: fillColor(s, i),
     fill: s.fill ? "origin" : false,
     borderWidth: bar ? { top: 0, right: 0, bottom: 0, left: 0 } : 2,
     borderRadius: bar ? 4 : 0,
