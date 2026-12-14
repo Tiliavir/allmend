@@ -181,52 +181,60 @@ func (s *Server) awForm(w http.ResponseWriter, r *http.Request, status int, y co
 // awParse reads the year form strictly; problems are listed in German.
 func awParse(r *http.Request) (commute.Year, int, []string) {
 	var y commute.Year
-	var probs []string
-	f := func(name, label string, lo, hi float64, opt bool) *float64 {
-		raw := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue(name), ",", "."))
-		if raw == "" {
-			if opt {
-				return nil
-			}
-			v := 0.0
-			return &v
-		}
-		v, err := strconv.ParseFloat(raw, 64)
-		if err != nil || v < lo || v > hi {
-			probs = append(probs, fmt.Sprintf("%s: %q ist keine Zahl zwischen %g und %g", label, raw, lo, hi))
-			return nil
-		}
-		return &v
-	}
+	p := &awFields{r: r}
 	year, err := strconv.Atoi(r.PostFormValue("year"))
 	if err != nil || year < 1900 || year > 2200 {
-		probs = append(probs, "Jahr fehlt oder ist ungültig")
+		p.probs = append(p.probs, "Jahr fehlt oder ist ungültig")
 	}
 	y.Year = year
 	base, _ := strconv.Atoi(r.PostFormValue("base"))
-	for _, d := range []struct {
-		dst   *float64
-		name  string
-		label string
-	}{{&y.CarDistKm, "car_dist_km", "Distanz Auto"}, {&y.TrainDistKm, "train_dist_km", "Distanz Zug"}, {&y.BikeDistKm, "bike_dist_km", "Distanz Velo"}} {
-		if v := f(d.name, d.label, 0, 500, false); v != nil {
-			*d.dst = *v
-		}
-	}
-	y.RateLowCents = f("rate_low_cents", "Satz bis Grenze", 0, 200, true)
-	y.RateHighCents = f("rate_high_cents", "Satz ab Grenze", 0, 200, true)
-	y.ThresholdKm = f("threshold_km", "Grenze", 0, 500, true)
+	p.set(&y.CarDistKm, "car_dist_km", "Distanz Auto", 500)
+	p.set(&y.TrainDistKm, "train_dist_km", "Distanz Zug", 500)
+	p.set(&y.BikeDistKm, "bike_dist_km", "Distanz Velo", 500)
+	y.RateLowCents = p.num("rate_low_cents", "Satz bis Grenze", 200, true)
+	y.RateHighCents = p.num("rate_high_cents", "Satz ab Grenze", 200, true)
+	y.ThresholdKm = p.num("threshold_km", "Grenze", 500, true)
 	if (y.RateLowCents == nil) != (y.RateHighCents == nil) {
-		probs = append(probs, "Beide Sätze angeben oder beide leer lassen (gesetzlicher Satz)")
+		p.probs = append(p.probs, "Beide Sätze angeben oder beide leer lassen (gesetzlicher Satz)")
 	}
 	for i := range y.Months {
 		for _, row := range awRows {
-			if v := f(fmt.Sprintf("%s_%d", row.Key, i), row.Label+" "+monthShort[i], 0, 31, false); v != nil {
-				*row.get(&y.Months[i]) = *v
-			}
+			p.set(row.get(&y.Months[i]), fmt.Sprintf("%s_%d", row.Key, i), row.Label+" "+monthShort[i], 31)
 		}
 	}
-	return y, base, probs
+	return y, base, p.probs
+}
+
+// awFields reads numbers of the year form and collects the problems.
+type awFields struct {
+	r     *http.Request
+	probs []string
+}
+
+// num reads field name as a number from 0 to hi (a comma counts as the
+// decimal point). Empty is nil if opt, else 0; invalid is nil and a problem.
+func (p *awFields) num(name, label string, hi float64, opt bool) *float64 {
+	raw := strings.TrimSpace(strings.ReplaceAll(p.r.PostFormValue(name), ",", "."))
+	if raw == "" && opt {
+		return nil
+	}
+	if raw == "" {
+		v := 0.0
+		return &v
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v < 0 || v > hi {
+		p.probs = append(p.probs, fmt.Sprintf("%s: %q ist keine Zahl zwischen %g und %g", label, raw, 0.0, hi))
+		return nil
+	}
+	return &v
+}
+
+// set reads a required number into dst; dst stays as is when invalid.
+func (p *awFields) set(dst *float64, name, label string, hi float64) {
+	if v := p.num(name, label, hi, false); v != nil {
+		*dst = *v
+	}
 }
 
 func (s *Server) awCreate(w http.ResponseWriter, r *http.Request, a account.Account) {
