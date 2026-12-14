@@ -78,33 +78,47 @@ func ReadTimeline(r io.Reader, onPoint func(Point) error, onStay func(Stay) erro
 	default:
 		return time.Time{}, errors.New("Datei ist weder JSON-Objekt noch -Liste (Timeline.json erwartet)")
 	}
+	if err := t.readObject(dec); err != nil {
+		return time.Time{}, err
+	}
+	return time.Time{}, t.nonEmpty()
+}
+
+// readObject reads the object form: its "semanticSegments"; other fields
+// are skipped.
+func (t *timelineReader) readObject(dec *json.Decoder) error {
 	var keys []string
 	seen := false
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
-			return time.Time{}, fmt.Errorf("Datei ist kein gültiges JSON: %w", err)
+			return fmt.Errorf("Datei ist kein gültiges JSON: %w", err)
 		}
 		key, _ := tok.(string)
 		if key != "semanticSegments" {
 			keys = append(keys, key)
 			if err := skipValue(dec); err != nil {
-				return time.Time{}, fmt.Errorf("Datei ist kein gültiges JSON: %w", err)
+				return fmt.Errorf("Datei ist kein gültiges JSON: %w", err)
 			}
 			continue
 		}
 		seen = true
-		if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
-			return time.Time{}, errors.New(`"semanticSegments" ist keine Liste`)
-		}
-		if err := t.readSegments(dec); err != nil {
-			return time.Time{}, err
+		if err := t.readSegmentList(dec); err != nil {
+			return err
 		}
 	}
 	if !seen {
-		return time.Time{}, fmt.Errorf(`Datei enthält kein Feld "semanticSegments", sondern %q – ist es eine Timeline.json vom Handy?`, keys)
+		return fmt.Errorf(`Datei enthält kein Feld "semanticSegments", sondern %q – ist es eine Timeline.json vom Handy?`, keys)
 	}
-	return time.Time{}, t.nonEmpty()
+	return nil
+}
+
+// readSegmentList reads the list that is the value of "semanticSegments".
+func (t *timelineReader) readSegmentList(dec *json.Decoder) error {
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return errors.New(`"semanticSegments" ist keine Liste`)
+	}
+	return t.readSegments(dec)
 }
 
 func (t *timelineReader) nonEmpty() error {
