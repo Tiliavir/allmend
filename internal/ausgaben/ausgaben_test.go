@@ -203,6 +203,13 @@ func TestParseSplitwise(t *testing.T) {
 			t.Errorf("%s: %v", e.Description, err)
 		}
 	}
+	checkImported(t, es)
+}
+
+// checkImported checks the entries of swFile: payer, shares, rounding,
+// unshared, categories, the payment and the balance.
+func checkImported(t *testing.T, es []Entry) {
+	t.Helper()
 	m := es[0]
 	if m.Description != "Wochenmarkt" || m.PaidBy != "anna" || !slices.Equal(m.Shares, []Share{{"anna", 1000}, {"ben", 1000}, {"mia", 1000}}) {
 		t.Errorf("market: %+v", m)

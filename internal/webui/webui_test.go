@@ -742,7 +742,19 @@ func TestSeitenRightsOnCreate(t *testing.T) {
 		t.Errorf("read-all page rights: %+v", p)
 	}
 
-	// Missing or unknown choices are refused, nothing is stored.
+	e.rightsRefused(t, admin)
+
+	// An invalid title keeps the chosen rights and opens them.
+	r, body = e.postBody(admin, "/seiten", url.Values{"title": {""}, "body": {"x"}, "read": {"some"}, "write": {"some"}, "reader": {kimAcc.ID}})
+	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, `<details class="rights" open>`) ||
+		!strings.Contains(body, `name="reader" value="`+kimAcc.ID+`" checked`) || !strings.Contains(body, `name="read" value="some" checked`) {
+		t.Errorf("invalid create lost rights: %d", r.StatusCode)
+	}
+}
+
+// rightsRefused: missing or unknown choices are refused, nothing is stored.
+func (e *env) rightsRefused(t *testing.T, admin *http.Client) {
+	t.Helper()
 	for name, v := range map[string]url.Values{
 		"no rights":      {"title": {"A"}, "body": {"x"}},
 		"no write":       {"title": {"A"}, "body": {"x"}, "read": {"all"}},
@@ -753,15 +765,8 @@ func TestSeitenRightsOnCreate(t *testing.T) {
 			t.Errorf("%s: %d", name, r.StatusCode)
 		}
 	}
-	if _, err := e.st.Pages().BySlug(ctx, "a"); err == nil {
+	if _, err := e.st.Pages().BySlug(context.Background(), "a"); err == nil {
 		t.Error("refused page stored")
-	}
-
-	// An invalid title keeps the chosen rights and opens them.
-	r, body = e.postBody(admin, "/seiten", url.Values{"title": {""}, "body": {"x"}, "read": {"some"}, "write": {"some"}, "reader": {kimAcc.ID}})
-	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, `<details class="rights" open>`) ||
-		!strings.Contains(body, `name="reader" value="`+kimAcc.ID+`" checked`) || !strings.Contains(body, `name="read" value="some" checked`) {
-		t.Errorf("invalid create lost rights: %d", r.StatusCode)
 	}
 }
 
