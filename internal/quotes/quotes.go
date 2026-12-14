@@ -175,6 +175,18 @@ func (a *AlphaVantage) Profile(ctx context.Context, symbol, kind string) ([]fina
 }
 
 // ParseETFProfile reads "sectors" and "holdings" of an ETF_PROFILE response.
+// optionalField decodes m[key] into v if it is there.
+func optionalField(m map[string]json.RawMessage, key string, v any) error {
+	raw, ok := m[key]
+	if !ok {
+		return nil
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return fmt.Errorf("%s: %w", key, err)
+	}
+	return nil
+}
+
 func ParseETFProfile(m map[string]json.RawMessage) ([]finanzen.Weight, error) {
 	var sectors []struct {
 		Sector string `json:"sector"`
@@ -185,15 +197,11 @@ func ParseETFProfile(m map[string]json.RawMessage) ([]finanzen.Weight, error) {
 		Description string `json:"description"`
 		Weight      number `json:"weight"`
 	}
-	if raw, ok := m["sectors"]; ok {
-		if err := json.Unmarshal(raw, &sectors); err != nil {
-			return nil, fmt.Errorf("sectors: %w", err)
-		}
+	if err := optionalField(m, "sectors", &sectors); err != nil {
+		return nil, err
 	}
-	if raw, ok := m["holdings"]; ok {
-		if err := json.Unmarshal(raw, &holdings); err != nil {
-			return nil, fmt.Errorf("holdings: %w", err)
-		}
+	if err := optionalField(m, "holdings", &holdings); err != nil {
+		return nil, err
 	}
 	if len(sectors) == 0 && len(holdings) == 0 {
 		return nil, errors.New("profile has neither sectors nor holdings")
@@ -206,11 +214,7 @@ func ParseETFProfile(m map[string]json.RawMessage) ([]finanzen.Weight, error) {
 	byName := map[string]float64{}
 	var names []string
 	for _, h := range holdings {
-		label := h.Description
-		if label == "" || label == "n/a" {
-			label = h.Symbol
-		}
-		label = title(label)
+		label := title(holdingLabel(h.Description, h.Symbol))
 		if _, ok := byName[label]; !ok {
 			names = append(names, label)
 		}
@@ -218,13 +222,18 @@ func ParseETFProfile(m map[string]json.RawMessage) ([]finanzen.Weight, error) {
 	}
 	// The top holdings only: the rest is noise on a portfolio page.
 	sort.SliceStable(names, func(i, j int) bool { return byName[names[i]] > byName[names[j]] })
-	for i, n := range names {
-		if i == 25 {
-			break
-		}
+	for _, n := range names[:min(len(names), 25)] {
 		ws = append(ws, finanzen.Weight{Dimension: finanzen.Holdings, Label: n, Weight: byName[n]})
 	}
 	return ws, check(ws)
+}
+
+// holdingLabel is the holding's description, or its symbol without one.
+func holdingLabel(description, symbol string) string {
+	if description == "" || description == "n/a" {
+		return symbol
+	}
+	return description
 }
 
 // check rejects weights outside (0, 1] and duplicate labels.
