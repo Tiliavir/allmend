@@ -60,36 +60,51 @@ type params struct {
 	salt, key []byte
 }
 
+// setCosts reads "m=…,t=…,p=…" (each exactly once, in any order).
+func (out *params) setCosts(s string) error {
+	seen := map[string]bool{}
+	for _, kv := range strings.Split(s, ",") {
+		k, v, ok := strings.Cut(kv, "=")
+		n, err := strconv.ParseUint(v, 10, 32)
+		if !ok || err != nil || n == 0 || seen[k] {
+			return fmt.Errorf("password: bad parameter %q", kv)
+		}
+		seen[k] = true
+		if err := out.setCost(k, n); err != nil {
+			return err
+		}
+	}
+	if len(seen) != 3 {
+		return errors.New("password: m, t and p are required")
+	}
+	return nil
+}
+
+func (out *params) setCost(k string, n uint64) error {
+	switch k {
+	case "m":
+		out.m = uint32(n)
+	case "t":
+		out.t = uint32(n)
+	case "p":
+		if n > 255 {
+			return errors.New("password: p out of range")
+		}
+		out.p = uint8(n)
+	default:
+		return fmt.Errorf("password: unknown parameter %q", k)
+	}
+	return nil
+}
+
 func parse(encoded string) (params, error) {
 	var out params
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != fmt.Sprintf("v=%d", argon2.Version) {
 		return out, errors.New("password: not an argon2id v19 PHC hash")
 	}
-	seen := map[string]bool{}
-	for _, kv := range strings.Split(parts[3], ",") {
-		k, v, ok := strings.Cut(kv, "=")
-		n, err := strconv.ParseUint(v, 10, 32)
-		if !ok || err != nil || n == 0 || seen[k] {
-			return out, fmt.Errorf("password: bad parameter %q", kv)
-		}
-		seen[k] = true
-		switch k {
-		case "m":
-			out.m = uint32(n)
-		case "t":
-			out.t = uint32(n)
-		case "p":
-			if n > 255 {
-				return out, errors.New("password: p out of range")
-			}
-			out.p = uint8(n)
-		default:
-			return out, fmt.Errorf("password: unknown parameter %q", k)
-		}
-	}
-	if len(seen) != 3 {
-		return out, errors.New("password: m, t and p are required")
+	if err := out.setCosts(parts[3]); err != nil {
+		return out, err
 	}
 	var err error
 	if out.salt, err = base64.RawStdEncoding.DecodeString(parts[4]); err != nil || len(out.salt) < 8 {

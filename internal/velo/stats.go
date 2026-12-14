@@ -110,16 +110,10 @@ func Summarize(ts []Tour, year int, until string) YearRow {
 
 // Records computes all-time bests.
 func Records(ts []Tour) []Record {
-	var longest, highest Tour
+	longest, highest := extremes(ts)
 	monthKm, monthElev, monthCount := map[string]float64{}, map[string]int{}, map[string]int{}
 	yearKm := map[int]float64{}
 	for _, t := range ts {
-		if t.DistanceKm > longest.DistanceKm {
-			longest = t
-		}
-		if t.ElevationM > highest.ElevationM {
-			highest = t
-		}
 		k := t.Date[:7]
 		monthKm[k] += t.DistanceKm
 		monthElev[k] += t.ElevationM
@@ -143,16 +137,34 @@ func Records(ts []Tour) []Record {
 	if k, v := bestI(monthElev); k != "" && v > 0 {
 		recs = append(recs, Record{"Meiste Höhenmeter in einem Monat", FmtInt(v) + " m", MonthLabel(k), ""})
 	}
-	bestYear, bestYearKm := 0, 0.0
-	for y, v := range yearKm {
-		if v > bestYearKm || (v == bestYearKm && y > bestYear) {
-			bestYear, bestYearKm = y, v
-		}
-	}
-	if bestYear != 0 {
-		recs = append(recs, Record{"Bestes Jahr", fmtKm(bestYearKm), strconv.Itoa(bestYear), ""})
+	if y, v := bestYear(yearKm); y != 0 {
+		recs = append(recs, Record{"Bestes Jahr", fmtKm(v), strconv.Itoa(y), ""})
 	}
 	return recs
+}
+
+// extremes are the longest tour and the one with the most elevation.
+func extremes(ts []Tour) (longest, highest Tour) {
+	for _, t := range ts {
+		if t.DistanceKm > longest.DistanceKm {
+			longest = t
+		}
+		if t.ElevationM > highest.ElevationM {
+			highest = t
+		}
+	}
+	return longest, highest
+}
+
+// bestYear picks the year with the most km; ties go to the later year.
+func bestYear(yearKm map[int]float64) (int, float64) {
+	best, km := 0, 0.0
+	for y, v := range yearKm {
+		if v > km || (v == km && y > best) {
+			best, km = y, v
+		}
+	}
+	return best, km
 }
 
 // bestF/bestI pick the largest value; ties go to the later key.
