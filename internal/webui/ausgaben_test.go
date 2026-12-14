@@ -191,13 +191,13 @@ func (c *agCase) strangers(t *testing.T) {
 	t.Helper()
 	// Mia has access to the module but is no member.
 	if r, body := c.e.get(c.mia, "/ausgaben"); r.StatusCode != 200 || strings.Contains(body, "Wohnung") {
-		t.Errorf("c.mia's list shows the group: %d", r.StatusCode)
+		t.Errorf("mia's list shows the group: %d", r.StatusCode)
 	}
 	if r, _ := c.e.get(c.mia, c.g); r.StatusCode != http.StatusNotFound {
-		t.Errorf("c.mia opens: %d", r.StatusCode)
+		t.Errorf("mia opens: %d", r.StatusCode)
 	}
 	if r := c.e.post(c.mia, c.g+"/eintraege", url.Values{"art": {"ausgabe"}}); r.StatusCode != http.StatusNotFound {
-		t.Errorf("c.mia posts: %d", r.StatusCode)
+		t.Errorf("mia posts: %d", r.StatusCode)
 	}
 }
 
@@ -292,7 +292,7 @@ func (c *agCase) members(t *testing.T) {
 	t.Helper()
 	// Members can be added, never removed; others cannot edit.
 	if r := c.e.post(c.mia, c.g+"/bearbeiten", url.Values{"name": {"Meins"}}); r.StatusCode != http.StatusNotFound {
-		t.Errorf("c.mia edits: %d", r.StatusCode)
+		t.Errorf("mia edits: %d", r.StatusCode)
 	}
 	if r := c.e.post(c.kim, c.g+"/bearbeiten", url.Values{"name": {"Wohnung"}, "person": {c.kimID}}); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("adding a member twice: %d", r.StatusCode)
@@ -371,7 +371,7 @@ func (c *agCase) importSplitwise(t *testing.T) {
 		t.Errorf("second import: %q", flashOf(r))
 	}
 	if r := c.e.upload(c.mia, g2+"/import", names, csv); r.StatusCode != http.StatusNotFound {
-		t.Errorf("c.mia imports: %d", r.StatusCode)
+		t.Errorf("mia imports: %d", r.StatusCode)
 	}
 	kimAcc, _ := c.e.st.Accounts().Get(context.Background(), c.kimID)
 	_, es, err := (&ausgaben.Service{Repo: c.e.st.Ausgaben(), Accounts: c.e.st.Accounts()}).Load(context.Background(), kimAcc, strings.TrimPrefix(g2, "/ausgaben/"))
@@ -394,19 +394,9 @@ func TestAusgabenChanges(t *testing.T) {
 	aid := adminID(e)
 	g := e.post(admin, "/ausgaben", url.Values{"name": {"WG"}, "person": {kimID}}).Header.Get("Location")
 	gid := strings.TrimPrefix(g, "/ausgaben/")
-	expense := func(c *http.Client, path, version, desc, amount string) {
-		t.Helper()
-		v := url.Values{"art": {"ausgabe"}, "date": {"2026-03-01"}, "description": {desc}, "category": {"movies"}, "amount": {amount}, "currency": {"EUR"},
-			"paid_by": {aid}, "aufteilung": {"gleich"}, "fuer": {aid, kimID}}
-		if version != "" {
-			v.Set("version", version)
-		}
-		if r := e.post(c, path, v); r.StatusCode != http.StatusSeeOther {
-			t.Fatalf("%s: %d", desc, r.StatusCode)
-		}
-	}
-	expense(admin, g+"/eintraege", "", "Kino", "45,45")
-	expense(admin, g+"/eintraege", "", "Tankstelle", "62")
+	c := &agChangesCase{e: e, admin: admin, kim: kim, kimID: kimID, aid: aid, g: g, gid: gid, tick: tick}
+	c.expense(t, admin, g+"/eintraege", "", "Kino", "45,45")
+	c.expense(t, admin, g+"/eintraege", "", "Tankstelle", "62")
 	es, _ := e.st.Ausgaben().Entries(context.Background(), aid, gid)
 	kino, tank := es[1], es[0]
 	if es[1].Description != "Kino" {
@@ -417,20 +407,52 @@ func TestAusgabenChanges(t *testing.T) {
 		t.Error("own entries marked")
 	}
 
+	c.kino, c.tank = kino, tank
+	c.kimChanges(t)
+	c.visits(t)
+	c.versions(t)
+}
+
+// expense saves an expense of the admin for both at path (version "" for a new one).
+func (c *agChangesCase) expense(t *testing.T, cl *http.Client, path, version, desc, amount string) {
+	t.Helper()
+	v := url.Values{"art": {"ausgabe"}, "date": {"2026-03-01"}, "description": {desc}, "category": {"movies"}, "amount": {amount}, "currency": {"EUR"},
+		"paid_by": {c.aid}, "aufteilung": {"gleich"}, "fuer": {c.aid, c.kimID}}
+	if version != "" {
+		v.Set("version", version)
+	}
+	if r := c.e.post(cl, path, v); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("%s: %d", desc, r.StatusCode)
+	}
+}
+
+// agChangesCase is the setting of TestAusgabenChanges: the admin and Kim
+// share a group; the service runs on a clock the test moves (tick).
+type agChangesCase struct {
+	e                  *env
+	admin, kim         *http.Client
+	kimID, aid, g, gid string
+	tick               func(time.Duration)
+	kino, tank         ausgaben.Entry
+}
+
+// kimChanges: Kim changes, deletes and adds; the admin sees it marked.
+func (c *agChangesCase) kimChanges(t *testing.T) {
+	t.Helper()
 	// Kim changes the cinema, deletes the petrol station and adds one.
-	tick(time.Hour)
-	expense(kim, g+"/eintraege/"+kino.ID, "1", "Kino", "54,45")
-	if r := e.post(kim, g+"/eintraege/"+tank.ID+"/loeschen", url.Values{"version": {"1"}, "confirm": {"1"}}); r.StatusCode != http.StatusSeeOther {
+	c.tick(time.Hour)
+	c.expense(t, c.kim, c.g+"/eintraege/"+c.kino.ID, "1", "Kino", "54,45")
+	if r := c.e.post(c.kim, c.g+"/eintraege/"+c.tank.ID+"/loeschen", url.Values{"version": {"1"}, "confirm": {"1"}}); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("delete: %d", r.StatusCode)
 	}
-	expense(kim, g+"/eintraege", "", "Pizza", "30")
+	c.expense(t, c.kim, c.g+"/eintraege", "", "Pizza", "30")
 
-	tick(time.Hour)
-	if _, body := e.get(admin, "/ausgaben"); !strings.Contains(body, "3 Änderungen seit deinem letzten Besuch") {
+	c.tick(time.Hour)
+	if _, body := c.e.get(c.admin, "/ausgaben"); !strings.Contains(body, "3 Änderungen seit deinem letzten Besuch") {
 		t.Error("list without count")
 	}
-	_, body := e.get(admin, g)
-	for _, want := range []string{
+	_, body := c.e.get(c.admin, c.g)
+	wantAll(t, "group page", body,
 		"Seit deinem letzten Besuch</b> (Mo 02.03., 09:00): 3 Einträge (1 neu, 1 geändert, 1 gelöscht), von kim",
 		"Betrag <del>45,45 EUR</del> → <ins>54,45 EUR</ins>",
 		`<span class="ag-pill ag-k-geloescht">gelöscht</span>`,
@@ -439,55 +461,61 @@ func TestAusgabenChanges(t *testing.T) {
 		"kim, Mo 02.03., 10:00",
 		// Kino +4,50 (the admin paid more), Tankstelle −31,00, Pizza +15,00.
 		`dein Saldo <b class="neg">−11,50 EUR</b>`,
-		`href="/ausgaben/` + gid + `/archiv?zeigen=geloescht">Gelöschte</a>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("group page lacks %q", want)
-		}
-	}
+		`href="/ausgaben/`+c.gid+`/archiv?zeigen=geloescht">Gelöschte</a>`,
+	)
+}
+
+// visits: own changes are never marked; reloads within a visit keep the marks, the worker's background request is no visit.
+func (c *agChangesCase) visits(t *testing.T) {
+	t.Helper()
 	// Kim sees none of her own changes.
-	if _, body := e.get(kim, g); strings.Contains(body, "ag-pill") {
+	if _, body := c.e.get(c.kim, c.g); strings.Contains(body, "ag-pill") {
 		t.Error("kim sees her own changes marked")
 	}
 	// Reloading within the visit keeps the marks; the worker renewing its
 	// copy is no visit at all.
-	tick(10 * time.Minute)
-	if _, body := e.get(admin, g); !strings.Contains(body, "Seit deinem letzten Besuch") {
+	c.tick(10 * time.Minute)
+	if _, body := c.e.get(c.admin, c.g); !strings.Contains(body, "Seit deinem letzten Besuch") {
 		t.Error("marks gone on reload")
 	}
-	before, _ := e.st.Ausgaben().Visit(context.Background(), aid, gid)
-	tick(2 * time.Hour)
-	req, _ := http.NewRequest(http.MethodGet, e.srv.URL+g, nil)
+	before, _ := c.e.st.Ausgaben().Visit(context.Background(), c.aid, c.gid)
+	c.tick(2 * time.Hour)
+	req, _ := http.NewRequest(http.MethodGet, c.e.srv.URL+c.g, nil)
 	req.Header.Set("Allmend-Hintergrund", "1")
-	if r, err := admin.Do(req); err != nil || r.StatusCode != 200 {
+	if r, err := c.admin.Do(req); err != nil || r.StatusCode != 200 {
 		t.Fatalf("background: %v", err)
 	}
-	if after, _ := e.st.Ausgaben().Visit(context.Background(), aid, gid); after != before {
+	if after, _ := c.e.st.Ausgaben().Visit(context.Background(), c.aid, c.gid); after != before {
 		t.Errorf("background request moved the visit: %+v → %+v", before, after)
 	}
 	// The next visit: seen.
-	if _, body := e.get(admin, g); strings.Contains(body, "Seit deinem letzten Besuch") || strings.Contains(body, "ag-pill") {
+	if _, body := c.e.get(c.admin, c.g); strings.Contains(body, "Seit deinem letzten Besuch") || strings.Contains(body, "ag-pill") {
 		t.Error("marks after the next visit")
 	}
 
+}
+
+// versions: the entry page lists the versions; a deleted entry stays readable and cannot be changed.
+func (c *agChangesCase) versions(t *testing.T) {
+	t.Helper()
 	// The entry page lists the versions; a deleted entry stays readable.
-	if _, body := e.get(admin, g+"/eintraege/"+kino.ID); !strings.Contains(body, "Änderungen (2)") || !strings.Contains(body, "kim hat geändert") {
+	if _, body := c.e.get(c.admin, c.g+"/eintraege/"+c.kino.ID); !strings.Contains(body, "Änderungen (2)") || !strings.Contains(body, "kim hat geändert") {
 		t.Error("versions missing")
 	}
-	r, body := e.get(admin, g+"/eintraege/"+tank.ID)
+	r, body := c.e.get(c.admin, c.g+"/eintraege/"+c.tank.ID)
 	if r.StatusCode != 200 || !strings.Contains(body, "Gelöschter Eintrag") || !strings.Contains(body, "kim hat gelöscht") || strings.Contains(body, "Speichern") {
 		t.Errorf("deleted entry page: %d", r.StatusCode)
 	}
-	if _, body := e.get(admin, g+"/archiv?zeigen=geloescht"); !strings.Contains(body, "Tankstelle") || strings.Contains(body, "Kino") {
+	if _, body := c.e.get(c.admin, c.g+"/archiv?zeigen=geloescht"); !strings.Contains(body, "Tankstelle") || strings.Contains(body, "Kino") {
 		t.Error("archive of deleted entries")
 	}
-	if r, _ := e.get(admin, g+"/archiv?zeigen=alles"); r.StatusCode != http.StatusNotFound {
+	if r, _ := c.e.get(c.admin, c.g+"/archiv?zeigen=alles"); r.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown view: %d", r.StatusCode)
 	}
 	// A deleted entry cannot be changed.
 	v := url.Values{"art": {"ausgabe"}, "version": {"2"}, "date": {"2026-03-01"}, "description": {"x"}, "category": {"movies"}, "amount": {"1"}, "currency": {"EUR"},
-		"paid_by": {aid}, "aufteilung": {"gleich"}, "fuer": {aid}}
-	if r := e.post(admin, g+"/eintraege/"+tank.ID, v); r.StatusCode != http.StatusNotFound {
+		"paid_by": {c.aid}, "aufteilung": {"gleich"}, "fuer": {c.aid}}
+	if r := c.e.post(c.admin, c.g+"/eintraege/"+c.tank.ID, v); r.StatusCode != http.StatusNotFound {
 		t.Errorf("save deleted: %d", r.StatusCode)
 	}
 }

@@ -1236,7 +1236,7 @@ func (c *minesCase) mineShot(t *testing.T) {
 		t.Errorf("lost battleship not shown sunk: %d", strings.Count(target, `class="sunk"`))
 	}
 	if r := c.e.post(c.kim, c.gamePath+"/schuss", url.Values{"c": {"E10"}, "schiff": {"0"}}); r.StatusCode != http.StatusSeeOther {
-		t.Fatalf("c.kim: %d", r.StatusCode)
+		t.Fatalf("kim: %d", r.StatusCode)
 	}
 	if _, body := c.e.get(c.lou, c.gamePath); strings.Contains(body, `name="schiff" value="0"`) || !strings.Contains(body, `name="schiff" value="1"`) {
 		t.Error("lost ship offered, or ships afloat missing")
