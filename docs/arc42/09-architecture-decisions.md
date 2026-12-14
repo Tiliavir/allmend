@@ -30,4 +30,4 @@
 | [SIX prices from EODHD](adr/ADR-20261121-six-prices-eodhd.md) | Accepted |
 | [Offline first, decided per view](adr/ADR-20261213-offline-first.md) | Accepted |
 | [Ausgaben: changes since the last visit](adr/ADR-20261213-ausgaben-changes.md) | Accepted |
-| [The web layer uses services only](adr/ADR-20261213-services-only.md) | Proposed |
+| [The web layer uses services only](adr/ADR-20261213-services-only.md) | Accepted |

@@ -1,6 +1,6 @@
 # ADR-20261213: The web layer uses services only
 
-Status: Proposed
+Status: Accepted
 
 Extends [ADR access-and-data-scope](ADR-20261109-access-and-data-scope.md)
 and [ADR typed-sqlite-repositories](ADR-20261109-typed-sqlite-repositories.md);
