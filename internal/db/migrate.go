@@ -60,6 +60,33 @@ const versionTable = `CREATE TABLE IF NOT EXISTS schema_migrations (
 // Migrate applies all pending migrations in one transaction. Before that it
 // writes a consistent copy of the database to BackupDir. Any error rolls the
 // transaction back; the database is then unchanged.
+// pendingSteps are the steps of ms after version current, in order.
+func pendingSteps(ms []Migration, current int) []Migration {
+	var pending []Migration
+	for _, m := range ms {
+		if m.Version > current {
+			pending = append(pending, m)
+		}
+	}
+	return pending
+}
+
+// applySteps runs and records each step in tx; it returns their names.
+func applySteps(ctx context.Context, tx *sql.Tx, pending []Migration, env MigrationEnv) ([]string, error) {
+	var applied []string
+	for _, m := range pending {
+		if err := m.Up(ctx, tx, env); err != nil {
+			return applied, fmt.Errorf("db.Migrate %04d_%s: %w", m.Version, m.Name, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)`,
+			m.Version, m.Name, env.Now.Format(time.RFC3339)); err != nil {
+			return applied, fmt.Errorf("db.Migrate record %04d: %w", m.Version, err)
+		}
+		applied = append(applied, fmt.Sprintf("%04d_%s", m.Version, m.Name))
+	}
+	return applied, nil
+}
+
 func Migrate(ctx context.Context, d *sql.DB, ms []Migration, opt Options) (Result, error) {
 	if err := validate(ms); err != nil {
 		return Result{}, err
@@ -76,12 +103,7 @@ func Migrate(ctx context.Context, d *sql.DB, ms []Migration, opt Options) (Resul
 	if current > last {
 		return res, fmt.Errorf("db.Migrate: database is at version %d, this binary knows only up to %d — refusing to run an older binary", current, last)
 	}
-	var pending []Migration
-	for _, m := range ms {
-		if m.Version > current {
-			pending = append(pending, m)
-		}
-	}
+	pending := pendingSteps(ms, current)
 	if len(pending) == 0 {
 		return res, nil
 	}
@@ -103,15 +125,8 @@ func Migrate(ctx context.Context, d *sql.DB, ms []Migration, opt Options) (Resul
 		return res, fmt.Errorf("db.Migrate begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, m := range pending {
-		if err := m.Up(ctx, tx, env); err != nil {
-			return res, fmt.Errorf("db.Migrate %04d_%s: %w", m.Version, m.Name, err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)`,
-			m.Version, m.Name, env.Now.Format(time.RFC3339)); err != nil {
-			return res, fmt.Errorf("db.Migrate record %04d: %w", m.Version, err)
-		}
-		res.Applied = append(res.Applied, fmt.Sprintf("%04d_%s", m.Version, m.Name))
+	if res.Applied, err = applySteps(ctx, tx, pending, env); err != nil {
+		return res, err
 	}
 	if err := checkForeignKeys(ctx, tx); err != nil {
 		return res, err
