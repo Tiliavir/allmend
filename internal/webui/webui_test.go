@@ -434,8 +434,6 @@ func (f *fakeGoogle) provider(redirect string) *google.Provider {
 	return p
 }
 
-// TestPagesRender renders every page. With ALLMEND_HTML_DUMP set it writes
-// them there for the W3C validator (make validate, CI).
 // checkPage gets p and checks its status, that it has no inline style and
 // that a Kopie-zuerst page renders the same each time (the same data must
 // render the same HTML, or every visit would count as "newer"); covered
@@ -478,6 +476,8 @@ func (e *env) dumpRunningGame(t *testing.T, c *http.Client, game, dump string) {
 	_ = os.WriteFile(filepath.Join(dump, "schiffe-spiel.html"), []byte(running), 0o600)
 }
 
+// TestPagesRender renders every page. With ALLMEND_HTML_DUMP set it writes
+// them there for the W3C validator (make validate, CI).
 func TestPagesRender(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

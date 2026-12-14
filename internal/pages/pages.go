@@ -375,6 +375,39 @@ func (s *Service) Parent(ctx context.Context, a account.Account, p Page) (Page, 
 	return parent, nil
 }
 
+// checkTarget: a may read the new parent and the page to stand before,
+// which must be another child of that parent.
+func (s *Service) checkTarget(ctx context.Context, a account.Account, p Page, parentID, beforeID string) error {
+	if parentID != "" {
+		if _, err := s.readableByID(ctx, a, parentID); err != nil {
+			return err
+		}
+	}
+	if beforeID == "" {
+		return nil
+	}
+	b, err := s.readableByID(ctx, a, beforeID)
+	if err != nil {
+		return err
+	}
+	if b.ParentID != parentID || b.ID == p.ID {
+		return ErrPlace
+	}
+	return nil
+}
+
+// audienceOf is who may read below parentID ("" = everyone).
+func audienceOf(all []Page, parentID string) (Audience, error) {
+	if parentID == "" {
+		return Audience{All: true}, nil
+	}
+	i := slices.IndexFunc(all, func(x Page) bool { return x.ID == parentID })
+	if i < 0 {
+		return Audience{}, ErrPlace
+	}
+	return all[i].Audience(), nil
+}
+
 // Move places the page below parentID ("" for the top level), right before
 // its child beforeID ("" for last). a must be able to edit the page and read
 // the new parent and beforeID. The page's content and version stay as they are.
@@ -389,31 +422,16 @@ func (s *Service) Move(ctx context.Context, a account.Account, slug, parentID, b
 	if !p.CanWrite(a) {
 		return p, nil, ErrForbidden
 	}
-	if parentID != "" {
-		if _, err := s.readableByID(ctx, a, parentID); err != nil {
-			return p, nil, err
-		}
-	}
-	if beforeID != "" {
-		b, err := s.readableByID(ctx, a, beforeID)
-		if err != nil {
-			return p, nil, err
-		}
-		if b.ParentID != parentID || b.ID == p.ID {
-			return p, nil, ErrPlace
-		}
+	if err := s.checkTarget(ctx, a, p, parentID, beforeID); err != nil {
+		return p, nil, err
 	}
 	all, err := s.Repo.List(ctx)
 	if err != nil {
 		return p, nil, err
 	}
-	limit := Audience{All: true}
-	if parentID != "" {
-		i := slices.IndexFunc(all, func(x Page) bool { return x.ID == parentID })
-		if i < 0 {
-			return p, nil, ErrPlace
-		}
-		limit = all[i].Audience()
+	limit, err := audienceOf(all, parentID)
+	if err != nil {
+		return p, nil, err
 	}
 	if !limit.Has(p.OwnerID) {
 		return p, nil, &LockedError{Pages: []Page{p}}

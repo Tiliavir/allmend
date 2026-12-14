@@ -9,10 +9,6 @@ import (
 	"github.com/tiliavir/allmend/internal/finanzen"
 )
 
-// finanzen gives Anna a few assets, three securities with monthly savings,
-// a sale and dividends, about three years of made-up prices and yearly
-// snapshots. Market data goes straight into the market store, as the daily
-// job would put it there.
 // randomPrices is a random walk of weekday closes from first to today.
 func (s *seeder) randomPrices(first time.Time, start, drift, vol float64) []finanzen.Price {
 	var ps []finanzen.Price
@@ -27,6 +23,10 @@ func (s *seeder) randomPrices(first time.Time, start, drift, vol float64) []fina
 	return ps
 }
 
+// finanzen gives Anna a few assets, three securities with monthly savings,
+// a sale and dividends, about three years of made-up prices and yearly
+// snapshots. Market data goes straight into the market store, as the daily
+// job would put it there.
 func (s *seeder) finanzen(ctx context.Context, f *family) error {
 	fin := s.Finanzen
 	if err := s.finAssets(ctx, f); err != nil {

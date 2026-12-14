@@ -71,16 +71,37 @@ func (s *Service) load(ctx context.Context, owner string, withPrices bool) (*boo
 	}
 	for _, sec := range b.secs {
 		curs[sec.Currency] = true
-		if withPrices && sec.Symbol != "" {
-			if _, done := b.prices[sec.Symbol]; done {
-				continue
-			}
-			if b.prices[sec.Symbol], err = s.Market.Prices(ctx, sec.Symbol); err != nil {
-				return nil, err
-			}
+	}
+	if withPrices {
+		if err := s.loadPrices(ctx, b); err != nil {
+			return nil, err
 		}
 	}
-	for _, c := range sortedKeys(curs) {
+	if err := s.loadRates(ctx, b, sortedKeys(curs)); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// loadPrices loads the stored prices of every symbol in b.
+func (s *Service) loadPrices(ctx context.Context, b *book) error {
+	for _, sec := range b.secs {
+		if _, done := b.prices[sec.Symbol]; done || sec.Symbol == "" {
+			continue
+		}
+		ps, err := s.Market.Prices(ctx, sec.Symbol)
+		if err != nil {
+			return err
+		}
+		b.prices[sec.Symbol] = ps
+	}
+	return nil
+}
+
+// loadRates loads today's rate of each currency to the base; a missing one
+// is noted in b.miss.
+func (s *Service) loadRates(ctx context.Context, b *book, curs []string) error {
+	for _, c := range curs {
 		if c == s.Base {
 			continue
 		}
@@ -89,12 +110,12 @@ func (s *Service) load(ctx context.Context, owner string, withPrices bool) (*boo
 		case errors.Is(err, ErrNotFound):
 			b.miss = append(b.miss, "Kein Wechselkurs "+c+" → "+s.Base)
 		case err != nil:
-			return nil, err
+			return err
 		default:
 			b.conv.Rates[c] = r
 		}
 	}
-	return b, nil
+	return nil
 }
 
 // convert turns c minor units of from into to via the base currency.
