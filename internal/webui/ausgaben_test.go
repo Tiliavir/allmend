@@ -150,11 +150,12 @@ func agSeed(t *testing.T, e *env, admin *http.Client) map[string]string {
 func TestAusgaben(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	admin := e.loginAdmin()
-	kim, kimID := e.agLogin(admin, "kim@example.org", "ausgaben")
-	mia, miaID := e.agLogin(admin, "mia@example.org", "ausgaben")
+	c := &agCase{e: e, admin: e.loginAdmin()}
+	admin := c.admin
+	c.kim, c.kimID = e.agLogin(admin, "kim@example.org", "ausgaben")
+	c.mia, c.miaID = e.agLogin(admin, "mia@example.org", "ausgaben")
 	lou, _ := e.agLogin(admin, "lou@example.org", "seiten")
-	aid := adminID(e)
+	c.aid = adminID(e)
 
 	if r, _ := e.get(lou, "/ausgaben"); r.StatusCode != http.StatusForbidden {
 		t.Errorf("no module access: %d", r.StatusCode)
@@ -162,52 +163,82 @@ func TestAusgaben(t *testing.T) {
 	if r := e.post(admin, "/ausgaben", url.Values{"name": {"Allein"}}); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("group without others: %d", r.StatusCode)
 	}
-	r := e.post(admin, "/ausgaben", url.Values{"name": {"Wohnung"}, "person": {kimID}})
-	g := r.Header.Get("Location")
-	if r.StatusCode != http.StatusSeeOther || !strings.HasPrefix(g, "/ausgaben/") {
-		t.Fatalf("create: %d %s", r.StatusCode, g)
+	r := e.post(admin, "/ausgaben", url.Values{"name": {"Wohnung"}, "person": {c.kimID}})
+	c.g = r.Header.Get("Location")
+	if r.StatusCode != http.StatusSeeOther || !strings.HasPrefix(c.g, "/ausgaben/") {
+		t.Fatalf("create: %d %s", r.StatusCode, c.g)
 	}
+	c.strangers(t)
+	ok := c.refusesBadInput(t)
+	c.settles(t, ok)
+	c.members(t)
+	c.versions(t, ok)
+	c.recurring(t)
+	c.importSplitwise(t)
+}
+
+// agCase is the setting of TestAusgaben: the admin, Kim (member), Mia
+// (module access, no member at first) and their group.
+type agCase struct {
+	e                 *env
+	admin, kim, mia   *http.Client
+	kimID, miaID, aid string
+	g                 string // the group's path
+}
+
+// strangers: Mia may use the module but is no member.
+func (c *agCase) strangers(t *testing.T) {
+	t.Helper()
 	// Mia has access to the module but is no member.
-	if r, body := e.get(mia, "/ausgaben"); r.StatusCode != 200 || strings.Contains(body, "Wohnung") {
-		t.Errorf("mia's list shows the group: %d", r.StatusCode)
+	if r, body := c.e.get(c.mia, "/ausgaben"); r.StatusCode != 200 || strings.Contains(body, "Wohnung") {
+		t.Errorf("c.mia's list shows the group: %d", r.StatusCode)
 	}
-	if r, _ := e.get(mia, g); r.StatusCode != http.StatusNotFound {
-		t.Errorf("mia opens: %d", r.StatusCode)
+	if r, _ := c.e.get(c.mia, c.g); r.StatusCode != http.StatusNotFound {
+		t.Errorf("c.mia opens: %d", r.StatusCode)
 	}
-	if r := e.post(mia, g+"/eintraege", url.Values{"art": {"ausgabe"}}); r.StatusCode != http.StatusNotFound {
-		t.Errorf("mia posts: %d", r.StatusCode)
+	if r := c.e.post(c.mia, c.g+"/eintraege", url.Values{"art": {"ausgabe"}}); r.StatusCode != http.StatusNotFound {
+		t.Errorf("c.mia posts: %d", r.StatusCode)
 	}
+}
+
+// refusesBadInput: unexpected input is refused, never guessed; it returns a valid expense form.
+func (c *agCase) refusesBadInput(t *testing.T) url.Values {
+	t.Helper()
 	// Unexpected input is refused, never guessed.
-	base := url.Values{"art": {"ausgabe"}, "date": {"2026-01-10"}, "description": {"Markt"}, "category": {"groceries"}, "amount": {"18.39"}, "currency": {"EUR"}, "paid_by": {kimID}}
+	base := url.Values{"art": {"ausgabe"}, "date": {"2026-01-10"}, "description": {"Markt"}, "category": {"groceries"}, "amount": {"18.39"}, "currency": {"EUR"}, "paid_by": {c.kimID}}
 	for name, mod := range map[string]func(url.Values){
-		"sum":      func(v url.Values) { v.Set("aufteilung", "betraege"); v.Set("anteil_"+aid, "10") },
+		"sum":      func(v url.Values) { v.Set("aufteilung", "betraege"); v.Set("anteil_"+c.aid, "10") },
 		"nobody":   func(v url.Values) { v.Set("aufteilung", "gleich") },
 		"stranger": func(v url.Values) { v.Set("aufteilung", "gleich"); v["fuer"] = []string{"nobody"} },
 		"amount": func(v url.Values) {
 			v.Set("aufteilung", "gleich")
-			v["fuer"] = []string{aid}
+			v["fuer"] = []string{c.aid}
 			v.Set("amount", "12.345")
 		},
-		"currency": func(v url.Values) { v.Set("aufteilung", "gleich"); v["fuer"] = []string{aid}; v.Set("currency", "eur") },
-		"mode":     func(v url.Values) { v["fuer"] = []string{aid} },
-		"payer":    func(v url.Values) { v.Set("aufteilung", "gleich"); v["fuer"] = []string{aid}; v.Set("paid_by", "") },
+		"currency": func(v url.Values) {
+			v.Set("aufteilung", "gleich")
+			v["fuer"] = []string{c.aid}
+			v.Set("currency", "eur")
+		},
+		"mode":  func(v url.Values) { v["fuer"] = []string{c.aid} },
+		"payer": func(v url.Values) { v.Set("aufteilung", "gleich"); v["fuer"] = []string{c.aid}; v.Set("paid_by", "") },
 		"category": func(v url.Values) {
 			v.Set("aufteilung", "gleich")
-			v["fuer"] = []string{aid}
+			v["fuer"] = []string{c.aid}
 			v.Set("category", "Essen")
 		},
-		"no cat": func(v url.Values) { v.Set("aufteilung", "gleich"); v["fuer"] = []string{aid}; v.Del("category") },
+		"no cat": func(v url.Values) { v.Set("aufteilung", "gleich"); v["fuer"] = []string{c.aid}; v.Del("category") },
 	} {
 		v := url.Values{}
 		for k, x := range base {
 			v[k] = append([]string(nil), x...)
 		}
 		mod(v)
-		if r := e.post(admin, g+"/eintraege", v); r.StatusCode != http.StatusUnprocessableEntity {
+		if r := c.e.post(c.admin, c.g+"/eintraege", v); r.StatusCode != http.StatusUnprocessableEntity {
 			t.Errorf("%s: %d", name, r.StatusCode)
 		}
 	}
-	if r := e.post(admin, g+"/eintraege", url.Values{"art": {"geschenk"}}); r.StatusCode != http.StatusBadRequest {
+	if r := c.e.post(c.admin, c.g+"/eintraege", url.Values{"art": {"geschenk"}}); r.StatusCode != http.StatusBadRequest {
 		t.Errorf("unknown kind: %d", r.StatusCode)
 	}
 	ok := url.Values{}
@@ -215,20 +246,26 @@ func TestAusgaben(t *testing.T) {
 		ok[k] = x
 	}
 	ok.Set("aufteilung", "gleich")
-	ok["fuer"] = []string{aid, kimID}
-	if r := e.post(admin, g+"/eintraege", ok); r.StatusCode != http.StatusSeeOther {
+	ok["fuer"] = []string{c.aid, c.kimID}
+	return ok
+}
+
+// settles: an expense, its balance, the payment that settles it, the archive and statistics.
+func (c *agCase) settles(t *testing.T, ok url.Values) {
+	t.Helper()
+	if r := c.e.post(c.admin, c.g+"/eintraege", ok); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("expense: %d", r.StatusCode)
 	}
-	// Kim paid 18.39 for both: admin owes 9.20.
-	_, body := e.get(kim, g)
+	// Kim paid 18.39 for both: c.admin owes 9.20.
+	_, body := c.e.get(c.kim, c.g)
 	if !strings.Contains(body, "9,20 EUR") || !strings.Contains(body, "Als bezahlt erfassen") {
 		t.Errorf("balance or settle proposal missing")
 	}
 	// Settle up: the proposal's payment brings the balance to zero.
-	if r := e.post(admin, g+"/eintraege", url.Values{"art": {"zahlung"}, "date": {"2026-01-11"}, "amount": {"9.20"}, "currency": {"EUR"}, "paid_by": {aid}, "to": {kimID}}); r.StatusCode != http.StatusSeeOther {
+	if r := c.e.post(c.admin, c.g+"/eintraege", url.Values{"art": {"zahlung"}, "date": {"2026-01-11"}, "amount": {"9.20"}, "currency": {"EUR"}, "paid_by": {c.aid}, "to": {c.kimID}}); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("payment: %d", r.StatusCode)
 	}
-	_, body = e.get(kim, g)
+	_, body = c.e.get(c.kim, c.g)
 	if !strings.Contains(body, "Alles ausgeglichen") {
 		t.Error("not settled")
 	}
@@ -236,59 +273,74 @@ func TestAusgaben(t *testing.T) {
 	if !strings.Contains(body, "EUR ausgeglichen am 11.01.2026") || strings.Contains(body, ">Markt<") {
 		t.Error("settled entries still on the group page")
 	}
-	if _, body := e.get(kim, g+"/archiv?waehrung=EUR"); !strings.Contains(body, ">Markt<") {
+	if _, body := c.e.get(c.kim, c.g+"/archiv?waehrung=EUR"); !strings.Contains(body, ">Markt<") {
 		t.Error("settled entry missing in the archive")
 	}
-	if r, _ := e.get(kim, g+"?waehrung=XYZ"); r.StatusCode != http.StatusNotFound {
+	if r, _ := c.e.get(c.kim, c.g+"?waehrung=XYZ"); r.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown currency filter: %d", r.StatusCode)
 	}
-	if r, _ := e.get(kim, g+"/statistik?sicht=alle"); r.StatusCode != http.StatusNotFound {
+	if r, _ := c.e.get(c.kim, c.g+"/statistik?sicht=alle"); r.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown view: %d", r.StatusCode)
 	}
-	if _, body := e.get(kim, g+"/statistik"); !strings.Contains(body, "Essen &amp; Trinken") || !strings.Contains(body, "18,39 EUR") {
+	if _, body := c.e.get(c.kim, c.g+"/statistik"); !strings.Contains(body, "Essen &amp; Trinken") || !strings.Contains(body, "18,39 EUR") {
 		t.Error("statistics without the expense")
 	}
+}
+
+// members can be added, never removed; others cannot edit.
+func (c *agCase) members(t *testing.T) {
+	t.Helper()
 	// Members can be added, never removed; others cannot edit.
-	if r := e.post(mia, g+"/bearbeiten", url.Values{"name": {"Meins"}}); r.StatusCode != http.StatusNotFound {
-		t.Errorf("mia edits: %d", r.StatusCode)
+	if r := c.e.post(c.mia, c.g+"/bearbeiten", url.Values{"name": {"Meins"}}); r.StatusCode != http.StatusNotFound {
+		t.Errorf("c.mia edits: %d", r.StatusCode)
 	}
-	if r := e.post(kim, g+"/bearbeiten", url.Values{"name": {"Wohnung"}, "person": {kimID}}); r.StatusCode != http.StatusUnprocessableEntity {
+	if r := c.e.post(c.kim, c.g+"/bearbeiten", url.Values{"name": {"Wohnung"}, "person": {c.kimID}}); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("adding a member twice: %d", r.StatusCode)
 	}
-	if r := e.post(kim, g+"/bearbeiten", url.Values{"name": {"Wohnung Basel"}, "person": {miaID}}); r.StatusCode != http.StatusSeeOther {
+	if r := c.e.post(c.kim, c.g+"/bearbeiten", url.Values{"name": {"Wohnung Basel"}, "person": {c.miaID}}); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("edit group: %d", r.StatusCode)
 	}
-	if r, body := e.get(mia, g); r.StatusCode != 200 || !strings.Contains(body, "Wohnung Basel") {
+	if r, body := c.e.get(c.mia, c.g); r.StatusCode != 200 || !strings.Contains(body, "Wohnung Basel") {
 		t.Errorf("new member cannot open: %d", r.StatusCode)
 	}
 	// A payment to oneself is refused.
-	if r := e.post(admin, g+"/eintraege", url.Values{"art": {"zahlung"}, "date": {"2026-01-11"}, "amount": {"1"}, "currency": {"EUR"}, "paid_by": {aid}, "to": {aid}}); r.StatusCode != http.StatusUnprocessableEntity {
+	if r := c.e.post(c.admin, c.g+"/eintraege", url.Values{"art": {"zahlung"}, "date": {"2026-01-11"}, "amount": {"1"}, "currency": {"EUR"}, "paid_by": {c.aid}, "to": {c.aid}}); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("self payment: %d", r.StatusCode)
 	}
+}
+
+// versions: editing with a stale version conflicts; deleting needs the current one.
+func (c *agCase) versions(t *testing.T, ok url.Values) {
+	t.Helper()
 	// Edit with a stale version conflicts; delete needs the current version.
-	gid := strings.TrimPrefix(g, "/ausgaben/")
-	es, _ := e.st.Ausgaben().Entries(context.Background(), aid, gid)
+	gid := strings.TrimPrefix(c.g, "/ausgaben/")
+	es, _ := c.e.st.Ausgaben().Entries(context.Background(), c.aid, gid)
 	exp := es[len(es)-1]
 	ok.Set("version", "1")
 	ok.Set("description", "Markt Basel")
-	if r := e.post(kim, g+"/eintraege/"+exp.ID, ok); r.StatusCode != http.StatusSeeOther {
+	if r := c.e.post(c.kim, c.g+"/eintraege/"+exp.ID, ok); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("edit: %d", r.StatusCode)
 	}
-	if r := e.post(admin, g+"/eintraege/"+exp.ID, ok); r.StatusCode != http.StatusConflict {
+	if r := c.e.post(c.admin, c.g+"/eintraege/"+exp.ID, ok); r.StatusCode != http.StatusConflict {
 		t.Errorf("stale edit: %d", r.StatusCode)
 	}
-	if r := e.post(admin, g+"/eintraege/"+exp.ID+"/loeschen", url.Values{"version": {"2"}, "confirm": {"1"}}); r.StatusCode != http.StatusSeeOther || flashOf(r) != "Gelöscht." {
+	if r := c.e.post(c.admin, c.g+"/eintraege/"+exp.ID+"/loeschen", url.Values{"version": {"2"}, "confirm": {"1"}}); r.StatusCode != http.StatusSeeOther || flashOf(r) != "Gelöscht." {
 		t.Errorf("delete: %d %q", r.StatusCode, flashOf(r))
 	}
+}
+
+// recurring: an expense that started in the past is booked on opening.
+func (c *agCase) recurring(t *testing.T) {
+	t.Helper()
 	// A recurring expense that started in the past is booked on opening.
 	start := time.Now().UTC().AddDate(0, -2, 0)
 	start = time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if r := e.post(kim, g+"/wiederkehrend", url.Values{"description": {"Miete"}, "category": {"rent"}, "amount": {"1200"}, "currency": {"CHF"}, "paid_by": {kimID},
-		"aufteilung": {"gleich"}, "fuer": {aid, kimID}, "next": {start.Format(time.DateOnly)}}); r.StatusCode != http.StatusSeeOther {
+	if r := c.e.post(c.kim, c.g+"/wiederkehrend", url.Values{"description": {"Miete"}, "category": {"rent"}, "amount": {"1200"}, "currency": {"CHF"}, "paid_by": {c.kimID},
+		"aufteilung": {"gleich"}, "fuer": {c.aid, c.kimID}, "next": {start.Format(time.DateOnly)}}); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("recurring: %d", r.StatusCode)
 	}
-	e.get(admin, g)
-	es, _ = e.st.Ausgaben().Entries(context.Background(), aid, gid)
+	c.e.get(c.admin, c.g)
+	es, _ := c.e.st.Ausgaben().Entries(context.Background(), c.aid, strings.TrimPrefix(c.g, "/ausgaben/"))
 	n := 0
 	for _, x := range es {
 		if x.RecurringID != "" {
@@ -299,26 +351,31 @@ func TestAusgaben(t *testing.T) {
 		t.Errorf("booked %d months, want 3", n)
 	}
 
+}
+
+// importSplitwise imports into a fresh group only.
+func (c *agCase) importSplitwise(t *testing.T) {
+	t.Helper()
 	// Import into a fresh group; the group with entries refuses it.
-	r = e.post(kim, "/ausgaben", url.Values{"name": {"Ferien"}, "person": {aid}})
+	r := c.e.post(c.kim, "/ausgaben", url.Values{"name": {"Ferien"}, "person": {c.aid}})
 	g2 := r.Header.Get("Location")
 	csv := "Date,Description,Category,Cost,Currency,Kim K,Admin A\n\n2026-01-02,Brot,Groceries,4.00,EUR,2.00,-2.00\n\n2026-03-01,Total balance, , ,EUR,2.00,-2.00\n"
-	names := map[string]string{"name_" + kimID: "Kim K", "name_" + aid: "Admin A"}
-	if r := e.upload(kim, g2+"/import", names, strings.Replace(csv, "-2.00\n\n2026", "-1.00\n\n2026", 1)); !strings.HasPrefix(flashOf(r), "Import abgebrochen, nichts gespeichert") {
+	names := map[string]string{"name_" + c.kimID: "Kim K", "name_" + c.aid: "Admin A"}
+	if r := c.e.upload(c.kim, g2+"/import", names, strings.Replace(csv, "-2.00\n\n2026", "-1.00\n\n2026", 1)); !strings.HasPrefix(flashOf(r), "Import abgebrochen, nichts gespeichert") {
 		t.Errorf("bad file: %q", flashOf(r))
 	}
-	if r := e.upload(kim, g2+"/import", names, csv); flashOf(r) != "1 Einträge importiert." {
+	if r := c.e.upload(c.kim, g2+"/import", names, csv); flashOf(r) != "1 Einträge importiert." {
 		t.Errorf("import: %q", flashOf(r))
 	}
-	if r := e.upload(kim, g2+"/import", names, csv); !strings.Contains(flashOf(r), "schon Einträge") {
+	if r := c.e.upload(c.kim, g2+"/import", names, csv); !strings.Contains(flashOf(r), "schon Einträge") {
 		t.Errorf("second import: %q", flashOf(r))
 	}
-	if r := e.upload(mia, g2+"/import", names, csv); r.StatusCode != http.StatusNotFound {
-		t.Errorf("mia imports: %d", r.StatusCode)
+	if r := c.e.upload(c.mia, g2+"/import", names, csv); r.StatusCode != http.StatusNotFound {
+		t.Errorf("c.mia imports: %d", r.StatusCode)
 	}
-	kimAcc, _ := e.st.Accounts().Get(context.Background(), kimID)
-	_, es, err := (&ausgaben.Service{Repo: e.st.Ausgaben(), Accounts: e.st.Accounts()}).Load(context.Background(), kimAcc, strings.TrimPrefix(g2, "/ausgaben/"))
-	if err != nil || len(es) != 1 || es[0].PaidBy != kimID {
+	kimAcc, _ := c.e.st.Accounts().Get(context.Background(), c.kimID)
+	_, es, err := (&ausgaben.Service{Repo: c.e.st.Ausgaben(), Accounts: c.e.st.Accounts()}).Load(context.Background(), kimAcc, strings.TrimPrefix(g2, "/ausgaben/"))
+	if err != nil || len(es) != 1 || es[0].PaidBy != c.kimID {
 		t.Fatalf("imported: %+v %v", es, err)
 	}
 }

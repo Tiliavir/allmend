@@ -1217,21 +1217,25 @@ func TestManifest(t *testing.T) {
 	if start.Path != "/" || scope.Path != "/" || m.Display != "standalone" {
 		t.Errorf("start %q scope %q display %q", start.Path, scope.Path, m.Display)
 	}
-	need := map[string]bool{"192x192 any": false, "512x512 any": false, "192x192 maskable": false, "512x512 maskable": false}
+	have := map[string]bool{}
 	for _, ic := range m.Icons {
-		u, _ := base.Parse(ic.Src)
-		r, _ := e.get(e.client(), u.Path)
-		if r.StatusCode != 200 || r.Header.Get("Content-Type") != ic.Type {
-			t.Errorf("icon %s: %d %q", ic.Src, r.StatusCode, r.Header.Get("Content-Type"))
-		}
-		if _, ok := need[ic.Sizes+" "+ic.Purpose]; ok {
-			need[ic.Sizes+" "+ic.Purpose] = true
-		}
+		e.checkIcon(t, base, ic.Src, ic.Type)
+		have[ic.Sizes+" "+ic.Purpose] = true
 	}
-	for k, ok := range need {
-		if !ok {
+	for _, k := range []string{"192x192 any", "512x512 any", "192x192 maskable", "512x512 maskable"} {
+		if !have[k] {
 			t.Errorf("no icon %s", k)
 		}
+	}
+}
+
+// checkIcon fetches the manifest icon src and checks its type.
+func (e *env) checkIcon(t *testing.T, base *url.URL, src, typ string) {
+	t.Helper()
+	u, _ := base.Parse(src)
+	r, _ := e.get(e.client(), u.Path)
+	if r.StatusCode != 200 || r.Header.Get("Content-Type") != typ {
+		t.Errorf("icon %s: %d %q", src, r.StatusCode, r.Header.Get("Content-Type"))
 	}
 }
 

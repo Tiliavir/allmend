@@ -127,6 +127,29 @@ func exportData(t *testing.T, path string) (map[string]string, string) {
 var ownedModules = []string{"velo", "finanzen", "commute", "places", "ausgaben", "schiffe", "pages"}
 
 // TestServicesTakeTheActingAccount checks ownedModules.
+// serviceType is the package-level type Service defined in info, or nil.
+func serviceType(info *types.Info) *types.Named {
+	for _, obj := range info.Defs {
+		if tn, ok := obj.(*types.TypeName); ok && tn.Name() == "Service" && tn.Parent() == tn.Pkg().Scope() {
+			svc, _ := tn.Type().(*types.Named)
+			return svc
+		}
+	}
+	return nil
+}
+
+// takesContext: fn is exported and its first parameter is a context.Context.
+func takesContext(fn *types.Func) bool {
+	sig := fn.Type().(*types.Signature)
+	return fn.Exported() && sig.Params().Len() > 0 && types.TypeString(sig.Params().At(0).Type(), nil) == "context.Context"
+}
+
+// actsAs: fn's second parameter is the acting account.Account.
+func actsAs(fn *types.Func) bool {
+	sig := fn.Type().(*types.Signature)
+	return sig.Params().Len() >= 2 && types.TypeString(sig.Params().At(1).Type(), nil) == mod+"internal/account.Account"
+}
+
 func TestServicesTakeTheActingAccount(t *testing.T) {
 	t.Parallel()
 	if len(ownedModules) != len(account.Modules) {
@@ -134,23 +157,13 @@ func TestServicesTakeTheActingAccount(t *testing.T) {
 	}
 	for _, m := range ownedModules {
 		_, _, info := typeCheck(t, mod+"internal/"+m)
-		var svc *types.Named
-		for _, obj := range info.Defs {
-			if tn, ok := obj.(*types.TypeName); ok && tn.Name() == "Service" && tn.Parent() == tn.Pkg().Scope() {
-				svc, _ = tn.Type().(*types.Named)
-			}
-		}
+		svc := serviceType(info)
 		if svc == nil {
 			t.Errorf("%s: no Service", m)
 			continue
 		}
 		for i := range svc.NumMethods() {
-			fn := svc.Method(i)
-			sig := fn.Type().(*types.Signature)
-			if !fn.Exported() || sig.Params().Len() == 0 || types.TypeString(sig.Params().At(0).Type(), nil) != "context.Context" {
-				continue
-			}
-			if sig.Params().Len() < 2 || types.TypeString(sig.Params().At(1).Type(), nil) != mod+"internal/account.Account" {
+			if fn := svc.Method(i); takesContext(fn) && !actsAs(fn) {
 				t.Errorf("%s.Service.%s: second parameter must be the acting account.Account", m, fn.Name())
 			}
 		}
