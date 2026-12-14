@@ -13,7 +13,10 @@ linters:
     - gosec
     - nolintlint
     - paralleltest # every test runs in parallel (CI time)
+    - gocognit # cognitive complexity as SonarCloud (gocognit counts a bit stricter)
   settings:
+    gocognit:
+      min-complexity: 15 # reports above 15
     paralleltest:
       ignore-missing-subtests: true
     misspell:
@@ -32,6 +35,9 @@ linters:
     rules:
       - path: _test\.go
         linters: [errcheck, gosec]
+      # Released migration steps are never edited, not even for a finding.
+      - path: internal/migrations/v(12|15)_
+        linters: [gocognit]
 
 formatters:
   enable:
