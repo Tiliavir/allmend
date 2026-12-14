@@ -336,7 +336,7 @@ func serveGzip(w http.ResponseWriter, r *http.Request, fsys fs.FS, a asset) {
 	w.Header().Set("Vary", "Accept-Encoding")
 	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		w.Header().Set("Content-Encoding", "gzip")
-		_, _ = w.Write(gz) //nolint:gosec // our own embedded asset, not request data
+		_, _ = w.Write(gz)
 		return
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(gz))

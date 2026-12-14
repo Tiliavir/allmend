@@ -11,6 +11,7 @@ import (
 // TestSQLIsConstant keeps constSQL meaningful: no code converts a string
 // to it, so only compile-time SQL text reaches query, queryRow and exec.
 func TestSQLIsConstant(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
