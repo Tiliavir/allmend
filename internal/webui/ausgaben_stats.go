@@ -50,13 +50,13 @@ func f3(f float64) string { return strconv.FormatFloat(f, 'f', 3, 64) }
 // agStats shows the expenses of a group by category: one currency, one year
 // or all, the group total or the viewer's own share.
 func (s *Server) agStats(w http.ResponseWriter, r *http.Request, a account.Account) {
-	v, err := s.Ausgaben.Open(r.Context(), a, r.PathValue("g"))
+	g, entries, err := s.Ausgaben.Load(r.Context(), a, r.PathValue("g"))
 	if err != nil {
 		s.agErr(w, r, err)
 		return
 	}
 	var curs, years []string
-	for _, e := range v.Entries {
+	for _, e := range entries {
 		if e.Kind != ausgaben.Expense {
 			continue
 		}
@@ -90,7 +90,7 @@ func (s *Server) agStats(w http.ResponseWriter, r *http.Request, a account.Accou
 		s.status(w, r, http.StatusNotFound)
 		return
 	}
-	base := "/ausgaben/" + v.Group.ID + "/statistik"
+	base := "/ausgaben/" + g.ID + "/statistik"
 	link := func(k, val string) string {
 		p := url.Values{"waehrung": {cur}, "jahr": {year}, "sicht": {view}, "bereich": {main}}
 		p.Set(k, val)
@@ -104,7 +104,7 @@ func (s *Server) agStats(w http.ResponseWriter, r *http.Request, a account.Accou
 		}
 		return base + "?" + p.Encode()
 	}
-	d := agStatsData{Group: v.Group, Currency: cur, View: view, YearLabel: year}
+	d := agStatsData{Group: g, Currency: cur, View: view, YearLabel: year}
 	if year == "alle" {
 		d.YearLabel = "alle Jahre"
 	}
@@ -126,7 +126,7 @@ func (s *Server) agStats(w http.ResponseWriter, r *http.Request, a account.Accou
 	if y == "alle" {
 		y = ""
 	}
-	bySub := ausgaben.Spending(v.Entries, cur, y, viewer)
+	bySub := ausgaben.Spending(entries, cur, y, viewer)
 	for _, m := range ausgaben.Mains {
 		var sum int64
 		for _, sub := range m.Subs {
