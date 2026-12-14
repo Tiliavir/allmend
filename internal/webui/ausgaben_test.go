@@ -256,7 +256,7 @@ func (c *agCase) settles(t *testing.T, ok url.Values) {
 	if r := c.e.post(c.admin, c.g+"/eintraege", ok); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("expense: %d", r.StatusCode)
 	}
-	// Kim paid 18.39 for both: c.admin owes 9.20.
+	// Kim paid 18.39 for both: the admin owes 9.20.
 	_, body := c.e.get(c.kim, c.g)
 	if !strings.Contains(body, "9,20 EUR") || !strings.Contains(body, "Als bezahlt erfassen") {
 		t.Errorf("balance or settle proposal missing")
