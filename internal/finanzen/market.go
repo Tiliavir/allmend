@@ -102,31 +102,69 @@ func (r *Refresher) now() time.Time {
 // Run fetches what is missing and records the outcome. Stored prices are
 // never overwritten; a failed symbol keeps its old data.
 func (r *Refresher) Run(ctx context.Context) Run {
-	var errs, notes []string
-	newPrices := 0
-	av := &limiter{budget: orDefault(r.Budget, 25), pause: r.Pause}
-	six := &limiter{budget: orDefault(r.SIXBudget, 20), pause: r.Pause}
-	curs, err := r.Market.Currencies(ctx, r.Base)
-	if err != nil {
-		errs = append(errs, "Währungen: "+err.Error())
+	x := &refresh{r: r, av: &limiter{budget: orDefault(r.Budget, 25), pause: r.Pause}, six: &limiter{budget: orDefault(r.SIXBudget, 20), pause: r.Pause}}
+	curs := x.rates(ctx)
+	avSyms, sixSyms := x.symbols(ctx)
+	x.avPrices(ctx, avSyms)
+	x.sixPrices(ctx, sixSyms)
+	x.profiles(ctx, avSyms)
+	run := Run{At: r.now(), OK: len(x.errs) == 0}
+	msg := fmt.Sprintf("%d neue Kurse, %d von %d Wechselkursen", x.newPrices, x.newRates, len(curs))
+	if len(x.notes) > 0 {
+		msg += ", " + strings.Join(x.notes, ", ")
 	}
-	newRates := 0
+	if len(x.errs) > 0 {
+		msg += ". Fehler: " + strings.Join(x.errs, "; ")
+	}
+	run.Message = msg
+	if err := r.Market.AddRun(context.WithoutCancel(ctx), run); err != nil {
+		slog.Error("finanzen: store run", "err", err)
+	}
+	if run.OK {
+		slog.Info("finanzen: market data refreshed", "prices", x.newPrices, "calls", x.av.calls, "six_calls", x.six.calls)
+	} else {
+		slog.Warn("finanzen: market data refresh had errors", "detail", msg)
+	}
+	return run
+}
+
+// refresh is the state of one Run: its budgets, counts and messages.
+type refresh struct {
+	r                   *Refresher
+	av, six             *limiter
+	errs, notes         []string
+	newPrices, newRates int
+}
+
+func (x *refresh) fail(what string, err error) { x.errs = append(x.errs, what+": "+err.Error()) }
+
+// rates stores today's rate of every currency in use; it returns them.
+func (x *refresh) rates(ctx context.Context) []string {
+	curs, err := x.r.Market.Currencies(ctx, x.r.Base)
+	if err != nil {
+		x.fail("Währungen", err)
+	}
 	for _, c := range curs {
-		rate, err := r.Rates.Latest(ctx, c, r.Base)
+		rate, err := x.r.Rates.Latest(ctx, c, x.r.Base)
 		if err == nil {
-			err = r.Market.AddRate(ctx, rate, r.now())
+			err = x.r.Market.AddRate(ctx, rate, x.r.now())
 		}
 		if err != nil {
-			errs = append(errs, c+": "+err.Error())
+			x.fail(c, err)
 			continue
 		}
-		newRates++
+		x.newRates++
 	}
-	syms, err := r.Market.Symbols(ctx)
+	return curs
+}
+
+// symbols splits the symbols in use by source; a source without key or
+// budget is reported.
+func (x *refresh) symbols(ctx context.Context) (avSyms, sixSyms []SymbolUse) {
+	syms, err := x.r.Market.Symbols(ctx)
 	if err != nil {
-		errs = append(errs, "Wertpapiere: "+err.Error())
+		x.fail("Wertpapiere", err)
 	}
-	var avSyms, sixSyms []SymbolUse
 	for _, s := range syms {
 		if IsSIX(s.Symbol) {
 			sixSyms = append(sixSyms, s)
@@ -134,104 +172,106 @@ func (r *Refresher) Run(ctx context.Context) Run {
 			avSyms = append(avSyms, s)
 		}
 	}
-	if r.Quotes == nil && len(avSyms) > 0 {
-		errs = append(errs, "Kein Alpha-Vantage-Schlüssel (ALLMEND_ALPHAVANTAGE_KEY), Kurse werden nicht geladen")
+	if x.r.Quotes == nil && len(avSyms) > 0 {
+		x.errs = append(x.errs, "Kein Alpha-Vantage-Schlüssel (ALLMEND_ALPHAVANTAGE_KEY), Kurse werden nicht geladen")
 		avSyms = nil
 	}
-	if r.SIX == nil && len(sixSyms) > 0 {
-		errs = append(errs, fmt.Sprintf("Kein EODHD-Schlüssel (ALLMEND_EODHD_KEY), Kurse der %d SIX-Titel (%s) werden nicht geladen", len(sixSyms), SIXSuffix))
+	if x.r.SIX == nil && len(sixSyms) > 0 {
+		x.errs = append(x.errs, fmt.Sprintf("Kein EODHD-Schlüssel (ALLMEND_EODHD_KEY), Kurse der %d SIX-Titel (%s) werden nicht geladen", len(sixSyms), SIXSuffix))
 		sixSyms = nil
 	}
-	if len(avSyms) > av.budget {
-		errs = append(errs, fmt.Sprintf("%d Kurssymbole, aber nur %d Abfragen pro Tag möglich", len(avSyms), av.budget))
+	if len(avSyms) > x.av.budget {
+		x.errs = append(x.errs, fmt.Sprintf("%d Kurssymbole, aber nur %d Abfragen pro Tag möglich", len(avSyms), x.av.budget))
 	}
-	if len(sixSyms) > six.budget {
-		errs = append(errs, fmt.Sprintf("%d SIX-Kurssymbole, aber nur %d EODHD-Abfragen pro Tag möglich", len(sixSyms), six.budget))
+	if len(sixSyms) > x.six.budget {
+		x.errs = append(x.errs, fmt.Sprintf("%d SIX-Kurssymbole, aber nur %d EODHD-Abfragen pro Tag möglich", len(sixSyms), x.six.budget))
 	}
-	store := func(symbol string, ps []Price, err error) {
-		if err == nil {
-			var n int
-			n, err = r.Market.AddPrices(ctx, symbol, ps, r.now())
-			newPrices += n
+	return avSyms, sixSyms
+}
+
+// store keeps the new prices of symbol.
+func (x *refresh) store(ctx context.Context, symbol string, ps []Price, err error) {
+	if err == nil {
+		var n int
+		n, err = x.r.Market.AddPrices(ctx, symbol, ps, x.r.now())
+		x.newPrices += n
+	}
+	if err != nil {
+		x.fail(symbol, err)
+	}
+}
+
+func (x *refresh) avPrices(ctx context.Context, syms []SymbolUse) {
+	for _, s := range syms {
+		if !x.av.take(ctx) {
+			return
 		}
+		ps, err := x.r.Quotes.Daily(ctx, s.Symbol)
+		x.store(ctx, s.Symbol, ps, err)
+	}
+}
+
+// sixPrices loads SIX prices from the last stored close on; a new symbol
+// gets the year of history the free plan offers.
+func (x *refresh) sixPrices(ctx context.Context, syms []SymbolUse) {
+	for _, s := range syms {
+		have, err := x.r.Market.Prices(ctx, s.Symbol)
 		if err != nil {
-			errs = append(errs, symbol+": "+err.Error())
-		}
-	}
-	for _, s := range avSyms {
-		if !av.take(ctx) {
-			break
-		}
-		ps, err := r.Quotes.Daily(ctx, s.Symbol)
-		store(s.Symbol, ps, err)
-	}
-	// SIX: from the last stored close on; a new symbol gets the year of
-	// history the free plan offers.
-	for _, s := range sixSyms {
-		have, err := r.Market.Prices(ctx, s.Symbol)
-		if err != nil {
-			errs = append(errs, s.Symbol+": "+err.Error())
+			x.fail(s.Symbol, err)
 			continue
 		}
-		from := r.now().AddDate(-1, 0, 0).Format(time.DateOnly)
+		from := x.r.now().AddDate(-1, 0, 0).Format(time.DateOnly)
 		if len(have) > 0 {
 			from = have[len(have)-1].Date
 		}
-		if !six.take(ctx) {
-			break
+		if !x.six.take(ctx) {
+			return
 		}
-		ps, err := r.SIX.DailySince(ctx, s.Symbol, from)
-		store(s.Symbol, ps, err)
+		ps, err := x.r.SIX.DailySince(ctx, s.Symbol, from)
+		x.store(ctx, s.Symbol, ps, err)
 	}
-	// Profiles change slowly: refresh the oldest with what is left of the budget.
-	// Only ETFs and funds from Alpha Vantage: a stock is its own composition
-	// and its overview is a paid endpoint; EODHD gives no composition.
-	for _, s := range avSyms {
-		if av.calls >= av.budget {
-			break
+}
+
+// profiles refreshes the oldest profiles with what is left of the budget.
+// Profiles change slowly. Only ETFs and funds from Alpha Vantage: a stock is
+// its own composition and its overview is a paid endpoint; EODHD gives no
+// composition.
+func (x *refresh) profiles(ctx context.Context, syms []SymbolUse) {
+	for _, s := range syms {
+		if x.av.calls >= x.av.budget {
+			return
 		}
-		if s.Kind == Stock {
+		if s.Kind == Stock || !x.profileDue(ctx, s.Symbol) {
 			continue
 		}
-		p, err := r.Market.Profile(ctx, s.Symbol)
-		if err == nil && r.now().Sub(p.FetchedAt) < r.ProfileAge {
-			continue
+		if !x.av.take(ctx) {
+			return
 		}
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			errs = append(errs, s.Symbol+": "+err.Error())
-			continue
-		}
-		if !av.take(ctx) {
-			break
-		}
-		ws, err := r.Quotes.Profile(ctx, s.Symbol, s.Kind)
+		ws, err := x.r.Quotes.Profile(ctx, s.Symbol, s.Kind)
 		if err == nil {
-			err = r.Market.SetProfile(ctx, Profile{Symbol: s.Symbol, FetchedAt: r.now(), Weights: ws})
+			err = x.r.Market.SetProfile(ctx, Profile{Symbol: s.Symbol, FetchedAt: x.r.now(), Weights: ws})
 		}
 		if err != nil {
-			errs = append(errs, s.Symbol+" (Zusammensetzung): "+err.Error())
+			x.fail(s.Symbol+" (Zusammensetzung)", err)
 		} else {
-			notes = append(notes, "Zusammensetzung "+s.Symbol)
+			x.notes = append(x.notes, "Zusammensetzung "+s.Symbol)
 		}
 	}
-	run := Run{At: r.now(), OK: len(errs) == 0}
-	msg := fmt.Sprintf("%d neue Kurse, %d von %d Wechselkursen", newPrices, newRates, len(curs))
-	if len(notes) > 0 {
-		msg += ", " + strings.Join(notes, ", ")
+}
+
+// profileDue reports whether symbol has no profile or an old one; a failed
+// lookup is reported and skips the symbol.
+func (x *refresh) profileDue(ctx context.Context, symbol string) bool {
+	p, err := x.r.Market.Profile(ctx, symbol)
+	switch {
+	case err == nil:
+		return x.r.now().Sub(p.FetchedAt) >= x.r.ProfileAge
+	case errors.Is(err, ErrNotFound):
+		return true
+	default:
+		x.fail(symbol, err)
+		return false
 	}
-	if len(errs) > 0 {
-		msg += ". Fehler: " + strings.Join(errs, "; ")
-	}
-	run.Message = msg
-	if err := r.Market.AddRun(context.WithoutCancel(ctx), run); err != nil {
-		slog.Error("finanzen: store run", "err", err)
-	}
-	if run.OK {
-		slog.Info("finanzen: market data refreshed", "prices", newPrices, "calls", av.calls, "six_calls", six.calls)
-	} else {
-		slog.Warn("finanzen: market data refresh had errors", "detail", msg)
-	}
-	return run
 }
 
 // Schedule runs r every day at hour:00 in loc until ctx ends.
