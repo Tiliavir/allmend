@@ -55,17 +55,27 @@ func (r *Schiffe) Get(ctx context.Context, id string) (schiffe.Game, error) {
 	if err != nil {
 		return g, fmt.Errorf("store.Schiffe.Get: %w", err)
 	}
-	ships, err := r.s.db.QueryContext(ctx, `SELECT player_id, size, x, y, horizontal FROM game_ships WHERE game_id = ? ORDER BY player_id, idx`, id)
-	if err != nil {
+	if err := r.loadFleets(ctx, &g); err != nil {
 		return g, err
 	}
+	if err := r.loadMines(ctx, &g); err != nil {
+		return g, err
+	}
+	return g, r.loadShots(ctx, &g)
+}
+
+func (r *Schiffe) loadFleets(ctx context.Context, g *schiffe.Game) error {
+	ships, err := r.s.db.QueryContext(ctx, `SELECT player_id, size, x, y, horizontal FROM game_ships WHERE game_id = ? ORDER BY player_id, idx`, g.ID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ships.Close() }()
 	for ships.Next() {
 		var p string
 		var sh schiffe.Ship
 		var h int
 		if err := ships.Scan(&p, &sh.Size, &sh.X, &sh.Y, &h); err != nil {
-			_ = ships.Close()
-			return g, err
+			return err
 		}
 		sh.Horizontal = h == 1
 		if p == g.PlayerA {
@@ -74,19 +84,20 @@ func (r *Schiffe) Get(ctx context.Context, id string) (schiffe.Game, error) {
 			g.FleetB = append(g.FleetB, sh)
 		}
 	}
-	if err := errors.Join(ships.Err(), ships.Close()); err != nil {
-		return g, err
-	}
-	mines, err := r.s.db.QueryContext(ctx, `SELECT player_id, x, y FROM game_mines WHERE game_id = ? ORDER BY player_id, idx`, id)
+	return errors.Join(ships.Err(), ships.Close())
+}
+
+func (r *Schiffe) loadMines(ctx context.Context, g *schiffe.Game) error {
+	mines, err := r.s.db.QueryContext(ctx, `SELECT player_id, x, y FROM game_mines WHERE game_id = ? ORDER BY player_id, idx`, g.ID)
 	if err != nil {
-		return g, err
+		return err
 	}
+	defer func() { _ = mines.Close() }()
 	for mines.Next() {
 		var p string
 		var m [2]int
 		if err := mines.Scan(&p, &m[0], &m[1]); err != nil {
-			_ = mines.Close()
-			return g, err
+			return err
 		}
 		if p == g.PlayerA {
 			g.MinesA = append(g.MinesA, m)
@@ -94,12 +105,13 @@ func (r *Schiffe) Get(ctx context.Context, id string) (schiffe.Game, error) {
 			g.MinesB = append(g.MinesB, m)
 		}
 	}
-	if err := errors.Join(mines.Err(), mines.Close()); err != nil {
-		return g, err
-	}
-	shots, err := r.s.db.QueryContext(ctx, `SELECT seq, shooter, x, y, ship, result, at FROM game_shots WHERE game_id = ? ORDER BY seq`, id)
+	return errors.Join(mines.Err(), mines.Close())
+}
+
+func (r *Schiffe) loadShots(ctx context.Context, g *schiffe.Game) error {
+	shots, err := r.s.db.QueryContext(ctx, `SELECT seq, shooter, x, y, ship, result, at FROM game_shots WHERE game_id = ? ORDER BY seq`, g.ID)
 	if err != nil {
-		return g, err
+		return err
 	}
 	defer func() { _ = shots.Close() }()
 	for shots.Next() {
@@ -107,7 +119,7 @@ func (r *Schiffe) Get(ctx context.Context, id string) (schiffe.Game, error) {
 		var res, at string
 		var ship sql.NullInt64
 		if err := shots.Scan(&s.Seq, &s.Shooter, &s.X, &s.Y, &ship, &res, &at); err != nil {
-			return g, err
+			return err
 		}
 		s.Ship = schiffe.NoShip
 		if ship.Valid {
@@ -115,11 +127,11 @@ func (r *Schiffe) Get(ctx context.Context, id string) (schiffe.Game, error) {
 		}
 		s.Result = schiffe.Result(res)
 		if s.At, err = parseTime(at); err != nil {
-			return g, err
+			return err
 		}
 		g.Shots = append(g.Shots, s)
 	}
-	return g, shots.Err()
+	return shots.Err()
 }
 
 // Insert creates a game.
@@ -128,6 +140,53 @@ func (r *Schiffe) Insert(ctx context.Context, g schiffe.Game) error {
 		g.ID, g.PlayerA, g.PlayerB, string(g.Variant), b2i(g.Touching), b2i(g.AutoWater), string(g.Status), nullStr(g.Turn), nullStr(g.Winner), g.Version, fmtTime(g.CreatedAt), fmtTime(g.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("store.Schiffe.Insert: %w", err)
+	}
+	return nil
+}
+
+// saveFleet stores p's fleet and mines once placed; fleets never change.
+func saveFleet(ctx context.Context, tx *sql.Tx, g schiffe.Game, p string) error {
+	fleet := g.FleetOf(p)
+	if fleet == nil {
+		return nil
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM game_ships WHERE game_id = ? AND player_id = ?`, g.ID, p).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	for i, sh := range fleet {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO game_ships (game_id, player_id, idx, size, x, y, horizontal) VALUES (?,?,?,?,?,?,?)`,
+			g.ID, p, i, sh.Size, sh.X, sh.Y, b2i(sh.Horizontal)); err != nil {
+			return fmt.Errorf("store.Schiffe.Save ship: %w", err)
+		}
+	}
+	for i, m := range g.MinesOf(p) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO game_mines (game_id, player_id, idx, x, y) VALUES (?,?,?,?,?)`,
+			g.ID, p, i, m[0], m[1]); err != nil {
+			return fmt.Errorf("store.Schiffe.Save mine: %w", err)
+		}
+	}
+	return nil
+}
+
+// saveShots stores the shots after the last stored one.
+func saveShots(ctx context.Context, tx *sql.Tx, g schiffe.Game) error {
+	var last int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM game_shots WHERE game_id = ?`, g.ID).Scan(&last); err != nil {
+		return err
+	}
+	for _, s := range g.Shots {
+		if s.Seq <= last {
+			continue
+		}
+		var ship any
+		if s.Ship != schiffe.NoShip {
+			ship = s.Ship
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO game_shots (game_id, seq, shooter, x, y, ship, result, at) VALUES (?,?,?,?,?,?,?,?)`,
+			g.ID, s.Seq, s.Shooter, s.X, s.Y, ship, string(s.Result), fmtTime(s.At)); err != nil {
+			return fmt.Errorf("store.Schiffe.Save shot: %w", err)
+		}
 	}
 	return nil
 }
@@ -145,46 +204,12 @@ func (r *Schiffe) Save(ctx context.Context, g schiffe.Game, want int) error {
 		return err
 	}
 	for _, p := range []string{g.PlayerA, g.PlayerB} {
-		fleet := g.FleetOf(p)
-		if fleet == nil {
-			continue
-		}
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM game_ships WHERE game_id = ? AND player_id = ?`, g.ID, p).Scan(&n); err != nil {
+		if err := saveFleet(ctx, tx, g, p); err != nil {
 			return err
 		}
-		if n > 0 {
-			continue // fleets never change once placed
-		}
-		for i, sh := range fleet {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO game_ships (game_id, player_id, idx, size, x, y, horizontal) VALUES (?,?,?,?,?,?,?)`,
-				g.ID, p, i, sh.Size, sh.X, sh.Y, b2i(sh.Horizontal)); err != nil {
-				return fmt.Errorf("store.Schiffe.Save ship: %w", err)
-			}
-		}
-		for i, m := range g.MinesOf(p) {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO game_mines (game_id, player_id, idx, x, y) VALUES (?,?,?,?,?)`,
-				g.ID, p, i, m[0], m[1]); err != nil {
-				return fmt.Errorf("store.Schiffe.Save mine: %w", err)
-			}
-		}
 	}
-	var last int
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM game_shots WHERE game_id = ?`, g.ID).Scan(&last); err != nil {
+	if err := saveShots(ctx, tx, g); err != nil {
 		return err
-	}
-	for _, s := range g.Shots {
-		if s.Seq <= last {
-			continue
-		}
-		var ship any
-		if s.Ship != schiffe.NoShip {
-			ship = s.Ship
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO game_shots (game_id, seq, shooter, x, y, ship, result, at) VALUES (?,?,?,?,?,?,?,?)`,
-			g.ID, s.Seq, s.Shooter, s.X, s.Y, ship, string(s.Result), fmtTime(s.At)); err != nil {
-			return fmt.Errorf("store.Schiffe.Save shot: %w", err)
-		}
 	}
 	return tx.Commit()
 }

@@ -595,24 +595,30 @@ type devSel struct {
 func (b *book) devPick(f Filter) ([]devSel, map[string]bool) {
 	var picked []devSel
 	dates := map[string]bool{}
-	inRange := func(d string) bool { return (f.From == "" || d >= f.From) && (f.To == "" || d <= f.To) }
 	for _, sec := range b.secs {
-		if (f.SecurityID != "" && sec.ID != f.SecurityID) || (f.Kind != "" && sec.Kind != f.Kind) || sec.Symbol == "" {
-			continue
-		}
 		fac, ok := b.conv.Factor(sec.Currency)
-		if len(b.txs[sec.ID]) == 0 || len(b.prices[sec.Symbol]) == 0 || !ok {
+		if !f.matches(sec) || len(b.txs[sec.ID]) == 0 || len(b.prices[sec.Symbol]) == 0 || !ok {
 			continue
 		}
 		picked = append(picked, devSel{sec, fac})
 		first := b.txs[sec.ID][0].Date
 		for _, p := range b.prices[sec.Symbol] {
-			if p.Date >= first && inRange(p.Date) {
+			if p.Date >= first && f.inRange(p.Date) {
 				dates[p.Date] = true
 			}
 		}
 	}
 	return picked, dates
+}
+
+// matches: sec has a symbol and is the filter's security or kind (if set).
+func (f Filter) matches(sec Security) bool {
+	return sec.Symbol != "" && (f.SecurityID == "" || sec.ID == f.SecurityID) && (f.Kind == "" || sec.Kind == f.Kind)
+}
+
+// inRange: date d lies in the filter's range.
+func (f Filter) inRange(d string) bool {
+	return (f.From == "" || d >= f.From) && (f.To == "" || d <= f.To)
 }
 
 // devAdd adds p's value and gains on each date of dev; ix is p's price

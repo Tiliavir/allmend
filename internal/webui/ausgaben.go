@@ -559,7 +559,6 @@ type agDeletedData struct {
 // agParseSplit reads the "für wen" fields; amount is the parsed total.
 func agParseSplit(r *http.Request, g ausgaben.Group, amount int64, payer string) (agSplit, []ausgaben.Share, []string) {
 	sp := agSplit{Mode: r.PostFormValue("aufteilung"), For: map[string]bool{}, Amounts: map[string]string{}}
-	var probs []string
 	for _, id := range r.PostForm["fuer"] {
 		if !g.IsMember(id) {
 			return sp, nil, []string{"Unbekannte Person bei „Für wen“"}
@@ -571,28 +570,40 @@ func agParseSplit(r *http.Request, g ausgaben.Group, amount int64, payer string)
 	}
 	switch sp.Mode {
 	case "gleich":
-		var ids []string
-		for _, m := range g.Members {
-			if sp.For[m] {
-				ids = append(ids, m)
-			}
-		}
-		return sp, ausgaben.Equal(g, amount, payer, ids), nil
+		return sp, ausgaben.Equal(g, amount, payer, sp.chosen(g)), nil
 	case "betraege":
-		var shares []ausgaben.Share
-		for _, m := range g.Members {
-			n, err := parseMoney(sp.Amounts[m])
-			if err != nil {
-				probs = append(probs, fmt.Sprintf("Anteil „%s“ ist kein gültiger Betrag", sp.Amounts[m]))
-				continue
-			}
-			if n > 0 {
-				shares = append(shares, ausgaben.Share{AccountID: m, Amount: n})
-			}
-		}
+		shares, probs := sp.shares(g)
 		return sp, shares, probs
 	}
 	return sp, nil, []string{"Aufteilung wählen"}
+}
+
+// chosen are the members ticked for an equal split, in member order.
+func (sp agSplit) chosen(g ausgaben.Group) []string {
+	var ids []string
+	for _, m := range g.Members {
+		if sp.For[m] {
+			ids = append(ids, m)
+		}
+	}
+	return ids
+}
+
+// shares are the amounts entered per member; invalid ones are problems.
+func (sp agSplit) shares(g ausgaben.Group) ([]ausgaben.Share, []string) {
+	var shares []ausgaben.Share
+	var probs []string
+	for _, m := range g.Members {
+		n, err := parseMoney(sp.Amounts[m])
+		if err != nil {
+			probs = append(probs, fmt.Sprintf("Anteil „%s“ ist kein gültiger Betrag", sp.Amounts[m]))
+			continue
+		}
+		if n > 0 {
+			shares = append(shares, ausgaben.Share{AccountID: m, Amount: n})
+		}
+	}
+	return shares, probs
 }
 
 func (s *Server) agSave(w http.ResponseWriter, r *http.Request, a account.Account) {

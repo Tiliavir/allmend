@@ -10,7 +10,7 @@
 {{if $d.Next}}<a class="button secondary" href="/orte/verlauf?tag={{$d.Next}}" title="Nächster Tag mit Daten">{{dateDE $d.Next}} <span aria-hidden="true">→</span></a>{{end}}
 </form>
 <p class="muted small">{{day $d.Day}} · {{$d.Points}} Punkte · {{len $d.Stays}} Aufenthalte</p>
-<div class="card"><div class="map" id="karte" role="region" aria-label="Weg am {{dateDE $d.Day}}"></div></div>
+<div class="card"><section class="map" id="karte" aria-label="Weg am {{dateDE $d.Day}}"></section></div>
 <script type="application/json" id="karte-daten">{{$d.Map}}</script>
 {{if $d.Stays}}<div class="card"><ul class="list">{{range $d.Stays}}<li><span>{{if .Label}}{{.Label}}{{else}}Aufenthalt <span class="muted small">{{.Where}}</span>{{end}}</span><span class="muted">{{.From}} – {{.To}}</span></li>
 {{end}}</ul></div>{{end}}

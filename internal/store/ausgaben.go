@@ -450,45 +450,52 @@ FROM expense_recurring WHERE group_id = ? AND (? = '' OR id = ?) ORDER BY next_d
 	if err != nil {
 		return nil, fmt.Errorf("store.Ausgaben recurrings: %w", err)
 	}
+	out, err := scanRecurrings(rows)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Shares, err = r.recurringShares(ctx, out[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func scanRecurrings(rows *sql.Rows) ([]ausgaben.Recurring, error) {
+	defer func() { _ = rows.Close() }()
 	var out []ausgaben.Recurring
 	for rows.Next() {
 		var x ausgaben.Recurring
 		var c, u string
 		if err := rows.Scan(&x.ID, &x.GroupID, &x.Description, &x.Category, &x.Amount, &x.Currency, &x.PaidBy, &x.Day, &x.Next, &x.Version, &x.CreatedBy, &c, &u); err != nil {
-			_ = rows.Close()
 			return nil, err
 		}
-		if x.CreatedAt, err = parseTime(c); err == nil {
-			x.UpdatedAt, err = parseTime(u)
-		}
-		if err != nil {
-			_ = rows.Close()
+		if err := times(&x.CreatedAt, &x.UpdatedAt, c, u); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// recurringShares are the shares of a recurring expense in member order.
+func (r *Ausgaben) recurringShares(ctx context.Context, id string) ([]ausgaben.Share, error) {
+	sh, err := r.s.db.QueryContext(ctx, `SELECT s.account_id, s.amount FROM expense_recurring_shares s
+JOIN expense_members m ON m.group_id = s.group_id AND m.account_id = s.account_id WHERE s.recurring_id = ? ORDER BY m.position`, id)
+	if err != nil {
+		return nil, fmt.Errorf("store.Ausgaben recurring shares: %w", err)
 	}
-	for i := range out {
-		sh, err := r.s.db.QueryContext(ctx, `SELECT s.account_id, s.amount FROM expense_recurring_shares s
-JOIN expense_members m ON m.group_id = s.group_id AND m.account_id = s.account_id WHERE s.recurring_id = ? ORDER BY m.position`, out[i].ID)
-		if err != nil {
-			return nil, fmt.Errorf("store.Ausgaben recurring shares: %w", err)
-		}
-		for sh.Next() {
-			var s ausgaben.Share
-			if err := sh.Scan(&s.AccountID, &s.Amount); err != nil {
-				_ = sh.Close()
-				return nil, err
-			}
-			out[i].Shares = append(out[i].Shares, s)
-		}
-		if err := sh.Close(); err != nil {
+	defer func() { _ = sh.Close() }()
+	var out []ausgaben.Share
+	for sh.Next() {
+		var s ausgaben.Share
+		if err := sh.Scan(&s.AccountID, &s.Amount); err != nil {
 			return nil, err
 		}
+		out = append(out, s)
 	}
-	return out, nil
+	return out, errors.Join(sh.Err(), sh.Close())
 }
 
 // Recurrings lists a group's recurring expenses by next date.
