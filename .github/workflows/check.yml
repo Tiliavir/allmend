@@ -35,10 +35,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # The version is pinned once, in the Makefile (also used by make lint).
+      - id: golangci
+        run: echo "version=$(make -s golangci-lint-version)" >> "$GITHUB_OUTPUT"
       - uses: golangci/golangci-lint-action@v9
         with:
           # Prebuilt binary; building it from source took ~70 s per run.
-          version: v2.15.0
+          version: ${{ steps.golangci.outputs.version }}
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
