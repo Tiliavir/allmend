@@ -226,6 +226,23 @@ func round1(f float64) float64 { return math.Round(f*10) / 10 }
 
 var workdays = [12]float64{21, 20, 22, 20, 20, 21, 23, 21, 22, 21, 20, 19}
 
+// commuteMonth is month i: holidays in August, bike rides April to
+// September if the person rides, a share ho of home office.
+func (s *seeder) commuteMonth(i int, ho float64, rides bool) commute.Month {
+	m := commute.Month{Workdays: workdays[i]}
+	if i == 7 {
+		m.Holidays = 10
+	}
+	m.Krank = float64(s.rnd.IntN(2))
+	left := m.Workdays - m.Holidays - m.Krank
+	m.HomeOffice = math.Round(left * ho)
+	if rides && i >= 3 && i <= 8 {
+		m.Bike = float64(2 + s.rnd.IntN(4))
+	}
+	m.CarTrain = left - m.HomeOffice - m.Bike
+	return m
+}
+
 func (s *seeder) commute(ctx context.Context, f *family) error {
 	for _, p := range []struct {
 		a              account.Account
@@ -239,18 +256,7 @@ func (s *seeder) commute(ctx context.Context, f *family) error {
 				last = int(s.today.Month()) - 1 // only completed months
 			}
 			for i := range last {
-				m := commute.Month{Workdays: workdays[i]}
-				if i == 7 {
-					m.Holidays = 10
-				}
-				m.Krank = float64(s.rnd.IntN(2))
-				left := m.Workdays - m.Holidays - m.Krank
-				m.HomeOffice = math.Round(left * p.ho)
-				if p.bk > 0 && i >= 3 && i <= 8 {
-					m.Bike = float64(2 + s.rnd.IntN(4))
-				}
-				m.CarTrain = left - m.HomeOffice - m.Bike
-				y.Months[i] = m
+				y.Months[i] = s.commuteMonth(i, p.ho, p.bk > 0)
 			}
 			if _, err := s.Commute.Create(ctx, p.a, y); err != nil {
 				return err
@@ -276,6 +282,34 @@ var basel = [][2]float64{{47.5480, 7.5880}, {47.5560, 7.5930}, {47.5600, 7.6000}
 // Timeline.json, both through the importers.
 func (s *seeder) places(ctx context.Context, f *family) error {
 	first := s.today.AddDate(0, 0, -60)
+	if err := s.trips(ctx, f, first); err != nil {
+		return err
+	}
+	tl := &timelineDoc{loc: s.loc}
+	for d := range 3 {
+		day := first.AddDate(0, 0, d)
+		tl.path(s.lakeDay(d), tl.local(day, 9, 0), 3*time.Minute)
+		end := lakeRoute[4*d+3]
+		tl.stay("UNKNOWN", end[0], end[1], tl.local(day, 18, 0), tl.local(day.AddDate(0, 0, 1), 8, 30))
+	}
+	for d := 14; d >= 1; d-- {
+		day := s.today.AddDate(0, 0, -d)
+		if wd := day.Weekday(); wd == time.Saturday || wd == time.Sunday {
+			continue
+		}
+		tl.stay("HOME", basel[0][0], basel[0][1], tl.local(day, 0, 0), tl.local(day, 7, 30))
+		tl.path(basel, tl.local(day, 7, 35), 5*time.Minute)
+		tl.stay("WORK", basel[3][0], basel[3][1], tl.local(day, 7, 55), tl.local(day, 17, 0))
+		back := slices.Clone(basel)
+		slices.Reverse(back)
+		tl.path(back, tl.local(day, 17, 10), 6*time.Minute)
+	}
+	_, err := s.Places.ImportTimeline(ctx, f.anna, "Timeline.json", strings.NewReader(tl.json()))
+	return err
+}
+
+// trips imports Anna's lake tour (starting first) and Ben's Tuscany trip.
+func (s *seeder) trips(ctx context.Context, f *family, first time.Time) error {
 	var kml strings.Builder
 	kml.WriteString(`<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Bodensee-Runde</name>` +
 		`<description>Drei Tage mit dem Velo einmal um den See.</description>`)
@@ -296,63 +330,63 @@ func (s *seeder) places(ctx context.Context, f *family) error {
 	}
 	ben := `<kml><Document><name>Toskana</name><Placemark><name>Siena</name><Point><coordinates>11.3308,43.3188</coordinates></Point></Placemark>` +
 		`<Placemark><name>Florenz</name><Point><coordinates>11.2558,43.7696</coordinates></Point></Placemark></Document></kml>`
-	if _, err := s.Places.ImportTrip(ctx, f.ben, "toskana.kml", []byte(ben), places.TripForm{DateFrom: s.date(120), DateTo: s.date(110)}); err != nil {
-		return err
-	}
+	_, err := s.Places.ImportTrip(ctx, f.ben, "toskana.kml", []byte(ben), places.TripForm{DateFrom: s.date(120), DateTo: s.date(110)})
+	return err
+}
 
-	var segs []string
-	at := func(t time.Time) string { return t.In(s.loc).Format("2006-01-02T15:04:05.000-07:00") }
-	ll := func(lat, lon float64) string { return fmt.Sprintf("%.6f°, %.6f°", lat, lon) }
-	path := func(pts [][2]float64, start time.Time, step time.Duration) {
-		var b strings.Builder
-		for k, p := range pts {
-			if k > 0 {
-				b.WriteString(",")
-			}
-			fmt.Fprintf(&b, `{"point":%q,"time":%q}`, ll(p[0], p[1]), at(start.Add(time.Duration(k)*step)))
-		}
-		end := start.Add(time.Duration(len(pts)-1) * step)
-		segs = append(segs, fmt.Sprintf(`{"startTime":%q,"endTime":%q,"timelinePath":[%s]}`, at(start), at(end), b.String()))
-	}
-	stay := func(kind string, lat, lon float64, from, to time.Time) {
-		segs = append(segs, fmt.Sprintf(`{"startTime":%q,"endTime":%q,"visit":{"hierarchyLevel":0,"probability":0.9,"topCandidate":{"placeId":"demo","semanticType":%q,"probability":0.8,"placeLocation":{"latLng":%q}}}}`,
-			at(from), at(to), kind, ll(lat, lon)))
-	}
-	local := func(day time.Time, h, m int) time.Time {
-		return time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, s.loc)
-	}
-	for d := range 3 {
-		day := first.AddDate(0, 0, d)
-		var pts [][2]float64
-		for i := 0; i+1 < len(lakeRoute); i++ {
-			a, b := lakeRoute[i], lakeRoute[i+1]
-			if int(a[2]) != d || a[2] != b[2] {
-				continue
-			}
-			for k := range 20 {
-				t := float64(k) / 20
-				pts = append(pts, [2]float64{a[0] + (b[0]-a[0])*t + (s.rnd.Float64()-0.5)*0.002, a[1] + (b[1]-a[1])*t + (s.rnd.Float64()-0.5)*0.002})
-			}
-		}
-		path(pts, local(day, 9, 0), 3*time.Minute)
-		end := lakeRoute[4*d+3]
-		stay("UNKNOWN", end[0], end[1], local(day, 18, 0), local(day.AddDate(0, 0, 1), 8, 30))
-	}
-	for d := 14; d >= 1; d-- {
-		day := s.today.AddDate(0, 0, -d)
-		if wd := day.Weekday(); wd == time.Saturday || wd == time.Sunday {
+// lakeDay are the GPS points of day d of the lake tour: 20 per leg, a bit noisy.
+func (s *seeder) lakeDay(d int) [][2]float64 {
+	var pts [][2]float64
+	for i := 0; i+1 < len(lakeRoute); i++ {
+		a, b := lakeRoute[i], lakeRoute[i+1]
+		if int(a[2]) != d || a[2] != b[2] {
 			continue
 		}
-		stay("HOME", basel[0][0], basel[0][1], local(day, 0, 0), local(day, 7, 30))
-		path(basel, local(day, 7, 35), 5*time.Minute)
-		stay("WORK", basel[3][0], basel[3][1], local(day, 7, 55), local(day, 17, 0))
-		back := slices.Clone(basel)
-		slices.Reverse(back)
-		path(back, local(day, 17, 10), 6*time.Minute)
+		for k := range 20 {
+			t := float64(k) / 20
+			pts = append(pts, [2]float64{a[0] + (b[0]-a[0])*t + (s.rnd.Float64()-0.5)*0.002, a[1] + (b[1]-a[1])*t + (s.rnd.Float64()-0.5)*0.002})
+		}
 	}
-	tl := `{"semanticSegments":[` + strings.Join(segs, ",") + `],"rawSignals":[],"userLocationProfile":{}}`
-	_, err := s.Places.ImportTimeline(ctx, f.anna, "Timeline.json", strings.NewReader(tl))
-	return err
+	return pts
+}
+
+// timelineDoc builds a Timeline.json in the phone's format.
+type timelineDoc struct {
+	loc  *time.Location
+	segs []string
+}
+
+func (tl *timelineDoc) at(t time.Time) string {
+	return t.In(tl.loc).Format("2006-01-02T15:04:05.000-07:00")
+}
+
+func latLng(lat, lon float64) string { return fmt.Sprintf("%.6f°, %.6f°", lat, lon) }
+
+func (tl *timelineDoc) local(day time.Time, h, m int) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, tl.loc)
+}
+
+// path adds a timelinePath of pts, one every step from start.
+func (tl *timelineDoc) path(pts [][2]float64, start time.Time, step time.Duration) {
+	var b strings.Builder
+	for k, p := range pts {
+		if k > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"point":%q,"time":%q}`, latLng(p[0], p[1]), tl.at(start.Add(time.Duration(k)*step)))
+	}
+	end := start.Add(time.Duration(len(pts)-1) * step)
+	tl.segs = append(tl.segs, fmt.Sprintf(`{"startTime":%q,"endTime":%q,"timelinePath":[%s]}`, tl.at(start), tl.at(end), b.String()))
+}
+
+// stay adds a visit of the given semantic type.
+func (tl *timelineDoc) stay(kind string, lat, lon float64, from, to time.Time) {
+	tl.segs = append(tl.segs, fmt.Sprintf(`{"startTime":%q,"endTime":%q,"visit":{"hierarchyLevel":0,"probability":0.9,"topCandidate":{"placeId":"demo","semanticType":%q,"probability":0.8,"placeLocation":{"latLng":%q}}}}`,
+		tl.at(from), tl.at(to), kind, latLng(lat, lon)))
+}
+
+func (tl *timelineDoc) json() string {
+	return `{"semanticSegments":[` + strings.Join(tl.segs, ",") + `],"rawSignals":[],"userLocationProfile":{}}`
 }
 
 // ── schiffe ───────────────────────────────────────────
@@ -369,6 +403,42 @@ func (s *seeder) schiffe(ctx context.Context, f *family) error {
 }
 
 // game plays turns (−1: until the end) with random but legal shots.
+// randomShots are as many random cells as p may fire at, none shot at,
+// blocked or part of a sunk ship (also ships lost on a mine).
+func (s *seeder) randomShots(g schiffe.Game, p string) [][2]int {
+	n := g.Variant.Size()
+	target := g.Opponent(p)
+	blocked := g.Blocked(target)
+	for _, sh := range g.ShotsAt(target) {
+		blocked[[2]int{sh.X, sh.Y}] = true
+	}
+	for _, sh := range g.SunkShips(target) {
+		for _, c := range sh.Cells() {
+			blocked[c] = true
+		}
+	}
+	want := min(g.ShotsPerTurn(p), n*n-len(blocked))
+	var cells [][2]int
+	for len(cells) < want {
+		c := [2]int{s.rnd.IntN(n), s.rnd.IntN(n)}
+		if !blocked[c] {
+			blocked[c] = true
+			cells = append(cells, c)
+		}
+	}
+	return cells
+}
+
+// firstAfloat is the index of p's first ship afloat (fleets go largest first).
+func firstAfloat(g schiffe.Game, p string) int {
+	for i := range g.FleetOf(p) {
+		if g.Afloat(p, i) {
+			return i
+		}
+	}
+	return schiffe.NoShip
+}
+
 func (s *seeder) game(ctx context.Context, a, b account.Account, v schiffe.Variant, turns int) error {
 	g, err := s.Schiffe.Challenge(ctx, a, b.ID, v, false, true)
 	if err != nil {
@@ -384,33 +454,10 @@ func (s *seeder) game(ctx context.Context, a, b account.Account, v schiffe.Varia
 	players := map[string]account.Account{a.ID: a, b.ID: b}
 	for turn := 0; g.Status == schiffe.Playing && turn != turns; turn++ {
 		p := players[g.Turn]
-		target := g.Opponent(p.ID)
-		blocked := g.Blocked(target)
-		for _, sh := range g.ShotsAt(target) {
-			blocked[[2]int{sh.X, sh.Y}] = true
-		}
-		for _, sh := range g.SunkShips(target) {
-			for _, c := range sh.Cells() {
-				blocked[c] = true // also ships lost on a mine
-			}
-		}
-		want := min(g.ShotsPerTurn(p.ID), n*n-len(blocked))
-		var cells [][2]int
-		for len(cells) < want {
-			c := [2]int{s.rnd.IntN(n), s.rnd.IntN(n)}
-			if !blocked[c] {
-				blocked[c] = true
-				cells = append(cells, c)
-			}
-		}
+		cells := s.randomShots(g, p.ID)
 		ship := schiffe.NoShip
 		if v.Mines() > 0 {
-			for i := range g.FleetOf(p.ID) {
-				if g.Afloat(p.ID, i) {
-					ship = i // the largest ship afloat fires
-					break
-				}
-			}
+			ship = firstAfloat(g, p.ID) // the largest ship afloat fires
 		}
 		if g, _, err = s.Schiffe.Fire(ctx, p, g.ID, cells, ship); err != nil {
 			return err
@@ -421,20 +468,9 @@ func (s *seeder) game(ctx context.Context, a, b account.Account, v schiffe.Varia
 
 // ── ausgaben ──────────────────────────────────────────
 
-func (s *seeder) ausgaben(ctx context.Context, f *family) error {
-	// Two days ago: the group and its history. Anna looked at it the day
-	// after; then Ben changed things, which her next visit marks.
-	now := s.Ausgaben.Now
-	defer func() { s.Ausgaben.Now = now }()
-	at := func(ago time.Duration) { s.Ausgaben.Now = func() time.Time { return now().Add(-ago) } }
-	at(48 * time.Hour)
-	g, err := s.Ausgaben.CreateGroup(ctx, f.anna, "Haushalt", []string{f.ben.ID})
-	if err != nil {
-		return err
-	}
-	both := g.Members
-	// Monthly rent and electricity, started a few months ago: opening the
-	// group books the due months.
+// recurring adds monthly rent and electricity, started a few months ago:
+// opening the group books the due months.
+func (s *seeder) recurring(ctx context.Context, f *family, g ausgaben.Group) error {
 	first := s.today.AddDate(0, -4, 0)
 	for _, r := range []struct {
 		desc, cat string
@@ -447,12 +483,17 @@ func (s *seeder) ausgaben(ctx context.Context, f *family) error {
 	} {
 		next := ausgaben.Clamp(first.Format("2006-01"), r.day)
 		if _, err := s.Ausgaben.SaveRecurring(ctx, r.payer, ausgaben.Recurring{GroupID: g.ID, Description: r.desc, Category: r.cat,
-			Amount: r.amount, Currency: "EUR", PaidBy: r.payer.ID, Shares: ausgaben.Equal(g, r.amount, r.payer.ID, both), Day: r.day, Next: next}); err != nil {
+			Amount: r.amount, Currency: "EUR", PaidBy: r.payer.ID, Shares: ausgaben.Equal(g, r.amount, r.payer.ID, g.Members), Day: r.day, Next: next}); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// shopping adds two dozen random shared expenses.
+func (s *seeder) shopping(ctx context.Context, f *family, g ausgaben.Group) error {
 	shops := []struct{ desc, cat string }{{"Wochenmarkt", "groceries"}, {"Grossverteiler", "groceries"}, {"Drogerie", "household_supplies"}, {"Baumarkt", "maintenance"}, {"Tierarzt", "pets"}, {"Pizzeria", "dining_out"}, {"Kino", "movies"}, {"Tankstelle", "gas_fuel"}}
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		sh := shops[s.rnd.IntN(len(shops))]
 		payer := f.anna
 		if s.rnd.IntN(2) == 0 {
@@ -460,20 +501,20 @@ func (s *seeder) ausgaben(ctx context.Context, f *family) error {
 		}
 		amount := int64(800 + s.rnd.IntN(12000))
 		if _, err := s.Ausgaben.SaveEntry(ctx, payer, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(4 + i*5), Description: sh.desc,
-			Category: sh.cat, Amount: amount, Currency: "EUR", PaidBy: payer.ID, Shares: ausgaben.Equal(g, amount, payer.ID, both)}); err != nil {
+			Category: sh.cat, Amount: amount, Currency: "EUR", PaidBy: payer.ID, Shares: ausgaben.Equal(g, amount, payer.ID, g.Members)}); err != nil {
 			return err
 		}
 	}
-	// A ski weekend in Switzerland, paid by Ben, Anna's share is bigger.
-	if _, err := s.Ausgaben.SaveEntry(ctx, f.ben, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(40), Description: "Skipass",
-		Category: "sports", Amount: 196_00, Currency: "CHF", PaidBy: f.ben.ID, Shares: []ausgaben.Share{{AccountID: f.anna.ID, Amount: 112_00}, {AccountID: f.ben.ID, Amount: 84_00}}}); err != nil {
-		return err
-	}
-	// Six weeks ago the EUR balance was settled: the group page shows the
-	// entries since then, older ones are in the archive.
+	return nil
+}
+
+// settle evens out the EUR balance six weeks ago, so the group page shows
+// the entries since then and older ones are in the archive; cut is the
+// payments' day.
+func (s *seeder) settle(ctx context.Context, f *family, g ausgaben.Group) (string, error) {
 	_, entries, err := s.Ausgaben.Load(ctx, f.anna, g.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// The payment's day must have no other entry, or the order within the
 	// day would decide whether it settles.
@@ -500,9 +541,38 @@ func (s *seeder) ausgaben(ctx context.Context, f *family) error {
 			}
 			if _, err := s.Ausgaben.SaveEntry(ctx, payer, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Payment, Date: cut, Description: "Ausgleich",
 				Amount: t.Amount, Currency: t.Currency, PaidBy: t.From, Shares: []ausgaben.Share{{AccountID: t.To, Amount: t.Amount}}}); err != nil {
-				return err
+				return "", err
 			}
 		}
+	}
+	return cut, nil
+}
+
+func (s *seeder) ausgaben(ctx context.Context, f *family) error {
+	// Two days ago: the group and its history. Anna looked at it the day
+	// after; then Ben changed things, which her next visit marks.
+	now := s.Ausgaben.Now
+	defer func() { s.Ausgaben.Now = now }()
+	at := func(ago time.Duration) { s.Ausgaben.Now = func() time.Time { return now().Add(-ago) } }
+	at(48 * time.Hour)
+	g, err := s.Ausgaben.CreateGroup(ctx, f.anna, "Haushalt", []string{f.ben.ID})
+	if err != nil {
+		return err
+	}
+	if err := s.recurring(ctx, f, g); err != nil {
+		return err
+	}
+	if err := s.shopping(ctx, f, g); err != nil {
+		return err
+	}
+	// A ski weekend in Switzerland, paid by Ben, Anna's share is bigger.
+	if _, err := s.Ausgaben.SaveEntry(ctx, f.ben, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Expense, Date: s.date(40), Description: "Skipass",
+		Category: "sports", Amount: 196_00, Currency: "CHF", PaidBy: f.ben.ID, Shares: []ausgaben.Share{{AccountID: f.anna.ID, Amount: 112_00}, {AccountID: f.ben.ID, Amount: 84_00}}}); err != nil {
+		return err
+	}
+	cut, err := s.settle(ctx, f, g)
+	if err != nil {
+		return err
 	}
 	at(36 * time.Hour)
 	if _, err := s.Ausgaben.Visit(ctx, f.anna, g.ID, true); err != nil {

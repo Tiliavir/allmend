@@ -13,6 +13,20 @@ import (
 // a sale and dividends, about three years of made-up prices and yearly
 // snapshots. Market data goes straight into the market store, as the daily
 // job would put it there.
+// randomPrices is a random walk of weekday closes from first to today.
+func (s *seeder) randomPrices(first time.Time, start, drift, vol float64) []finanzen.Price {
+	var ps []finanzen.Price
+	p := start
+	for d := first; !d.After(s.today); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		p *= math.Exp(drift + vol*s.rnd.NormFloat64())
+		ps = append(ps, finanzen.Price{Date: d.Format(time.DateOnly), Close: math.Round(p*100) / 100})
+	}
+	return ps
+}
+
 func (s *seeder) finanzen(ctx context.Context, f *family) error {
 	fin := s.Finanzen
 	for _, a := range []finanzen.Asset{
@@ -49,15 +63,7 @@ func (s *seeder) finanzen(ctx context.Context, f *family) error {
 			return err
 		}
 		secs[i].Security = saved
-		var ps []finanzen.Price
-		p := secs[i].start
-		for d := first; !d.After(s.today); d = d.AddDate(0, 0, 1) {
-			if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
-				continue
-			}
-			p *= math.Exp(secs[i].drift + secs[i].vol*s.rnd.NormFloat64())
-			ps = append(ps, finanzen.Price{Date: d.Format(time.DateOnly), Close: math.Round(p*100) / 100})
-		}
+		ps := s.randomPrices(first, secs[i].start, secs[i].drift, secs[i].vol)
 		if _, err := fin.Market.AddPrices(ctx, saved.Symbol, ps, at); err != nil {
 			return err
 		}
@@ -66,15 +72,15 @@ func (s *seeder) finanzen(ctx context.Context, f *family) error {
 		_, err := fin.SaveTransaction(ctx, f.anna, finanzen.Transaction{SecurityID: sec.ID, Date: date, Type: finanzen.Buy, Quantity: qty, PriceCents: price, FeesCents: 100})
 		return err
 	}
+	// Savings plans: monthly into the world ETF, quarterly into emerging markets.
 	for m := 34; m >= 1; m-- {
 		d := s.today.AddDate(0, -m, 0).Format(time.DateOnly)
-		if err := buy(secs[0].Security, d, 4, int64(9500+(34-m)*120)); err != nil {
-			return err
+		err := buy(secs[0].Security, d, 4, int64(9500+(34-m)*120))
+		if err == nil && m%3 == 0 {
+			err = buy(secs[1].Security, d, 10, int64(2800+(34-m)*10))
 		}
-		if m%3 == 0 {
-			if err := buy(secs[1].Security, d, 10, int64(2800+(34-m)*10)); err != nil {
-				return err
-			}
+		if err != nil {
+			return err
 		}
 	}
 	if err := buy(secs[2].Security, s.date(900), 15, 24550); err != nil {

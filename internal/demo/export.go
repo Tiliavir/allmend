@@ -215,47 +215,12 @@ func (e *exporter) forms(from, body string) error {
 		if a == nil {
 			return fmt.Errorf("demo: %s: GET form without action", from)
 		}
-		action := html.UnescapeString(a[1])
-		combos := []url.Values{{}}
-		for _, in := range inputRe.FindAllString(inner, -1) {
-			n := nameRe.FindStringSubmatch(in)
-			if n == nil {
-				continue
-			}
-			// Like the browser: an unchecked box is not submitted.
-			if checkableRe.MatchString(in) && !checkedRe.MatchString(in) {
-				continue
-			}
-			v := ""
-			if m := valueRe.FindStringSubmatch(in); m != nil {
-				v = html.UnescapeString(m[1])
-			}
-			for _, c := range combos {
-				c.Set(n[1], v)
-			}
-		}
-		for _, s := range selectRe.FindAllStringSubmatch(inner, -1) {
-			opts := optionRe.FindAllStringSubmatch(s[2], -1)
-			if len(opts) == 0 {
-				return fmt.Errorf("demo: %s: select %s without options", from, s[1])
-			}
-			var next []url.Values
-			for _, c := range combos {
-				for _, o := range opts {
-					n := url.Values{}
-					for k, v := range c {
-						n[k] = slices.Clone(v)
-					}
-					n.Set(s[1], html.UnescapeString(o[1]))
-					next = append(next, n)
-				}
-			}
-			if combos = next; len(combos) > 500 {
-				return fmt.Errorf("demo: %s: too many filter combinations", from)
-			}
+		combos, err := formCombos(from, inner)
+		if err != nil {
+			return err
 		}
 		for _, q := range combos {
-			c, err := canonical(action + "?" + q.Encode())
+			c, err := canonical(html.UnescapeString(a[1]) + "?" + q.Encode())
 			if err != nil {
 				return fmt.Errorf("%s: %w", from, err)
 			}
@@ -263,6 +228,52 @@ func (e *exporter) forms(from, body string) error {
 		}
 	}
 	return nil
+}
+
+// formCombos are the submissions of a GET form: its inputs as they are,
+// times every option of each select.
+func formCombos(from, inner string) ([]url.Values, error) {
+	fixed := formInputs(inner)
+	combos := []url.Values{fixed}
+	for _, s := range selectRe.FindAllStringSubmatch(inner, -1) {
+		opts := optionRe.FindAllStringSubmatch(s[2], -1)
+		if len(opts) == 0 {
+			return nil, fmt.Errorf("demo: %s: select %s without options", from, s[1])
+		}
+		var next []url.Values
+		for _, c := range combos {
+			for _, o := range opts {
+				n := url.Values{}
+				for k, v := range c {
+					n[k] = slices.Clone(v)
+				}
+				n.Set(s[1], html.UnescapeString(o[1]))
+				next = append(next, n)
+			}
+		}
+		if combos = next; len(combos) > 500 {
+			return nil, fmt.Errorf("demo: %s: too many filter combinations", from)
+		}
+	}
+	return combos, nil
+}
+
+// formInputs are the named inputs of a form with their current value; like
+// the browser, an unchecked box is not submitted.
+func formInputs(inner string) url.Values {
+	q := url.Values{}
+	for _, in := range inputRe.FindAllString(inner, -1) {
+		n := nameRe.FindStringSubmatch(in)
+		if n == nil || (checkableRe.MatchString(in) && !checkedRe.MatchString(in)) {
+			continue
+		}
+		v := ""
+		if m := valueRe.FindStringSubmatch(in); m != nil {
+			v = html.UnescapeString(m[1])
+		}
+		q.Set(n[1], v)
+	}
+	return q
 }
 
 // assets copies ui/static; files stored only gzipped are written unpacked.
