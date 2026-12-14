@@ -9,6 +9,12 @@
 
 ## Releasing
 
+Pick the version from the *Unreleased* section
+([Semantic Versioning](https://semver.org/)): before 1.0, a section with
+only *Fixed* raises the patch version (0.15.0 → 0.15.1); anything *Added*,
+*Changed* or *Removed* raises the minor version (0.16.0 → 0.17.0). Internal
+changes (refactoring, tooling) are not listed and need no release.
+
 In one pull request: rename *Unreleased* in [CHANGELOG.md](CHANGELOG.md) to
 `## [x.y.z] - YYYY-MM-DD`. Merge it. The release workflow sees the untagged
 version, runs the full check, publishes `ghcr.io/tiliavir/allmend:x.y.z` and
