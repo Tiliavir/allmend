@@ -6,7 +6,7 @@
   "devDependencies": {
     "@markmap/parse": "1.1.2",
     "@markmap/view": "1.1.2",
-    "chart.js": "4.6.2",
+    "chart.js": "4.6.3",
     "esbuild": "0.28.2",
     "leaflet": "1.9.4",
     "leaflet.heat": "1.0.1",
