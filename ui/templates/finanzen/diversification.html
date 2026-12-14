@@ -11,7 +11,7 @@
 <div class="stat"><span class="label">Betrachtet</span><span class="value">{{money $d.TotalCents $d.Base}}</span><span class="muted small">davon Wertpapiere {{money $d.SecuritiesCents $d.Base}}</span></div>
 <div class="stat"><span class="label">Gewichtete Risikoklasse</span><span class="value">{{if $d.Risk1}}{{$d.Risk1}} / 7{{else}}–{{end}}</span><span class="muted small">der Wertpapiere</span></div>
 </div>
-{{if $d.Missing}}<div class="flash error" role="status"><ul>{{range $d.Missing}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+{{if $d.Missing}}<div class="flash error"><ul>{{range $d.Missing}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
 <div class="grid-3">
 <section class="card" aria-labelledby="ak"><h2 id="ak">Anlageklassen</h2>{{template "shares" $d.AssetClasses}}</section>
 <section class="card" aria-labelledby="rk"><h2 id="rk">Risikoklassen</h2>{{template "shares" $d.Risk}}</section>

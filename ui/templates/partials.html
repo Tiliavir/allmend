@@ -92,5 +92,4 @@
 {{range .Candidates}}<label class="check indent"><input type="checkbox" name="writer" value="{{.ID}}"{{if index $.Writers .ID}} checked{{end}}>{{.DisplayName}}</label>
 {{end}}</fieldset>
 {{end}}<p class="hint">Wer bearbeiten darf, darf auch lesen. Unterseiten mit mehr Lesern werden beim Speichern angepasst.</p>{{end}}
-{{define "tourhead"}}<thead><tr><th scope="col">Datum</th><th scope="col">Tour</th><th scope="col">Velo</th><th scope="col" class="num">km</th><th scope="col" class="num">Höhenm.</th></tr></thead>{{end}}
 {{define "pendingtour"}}<template data-pending-for="/velo/touren" data-pending-where="date^={{.}}"><tr class="pending"><td data-field="date">–</td><td><a data-pending-link data-field="title">Tour</a> <span class="badge pending-badge" data-pending-state></span></td><td>–</td><td class="num" data-field="km" data-format="num1">–</td><td class="num" data-field="hm">–</td></tr></template>{{end}}

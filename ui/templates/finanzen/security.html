@@ -3,7 +3,7 @@
 <div class="page-title"><h1>{{$d.Name}}</h1>
 <div class="actions"><a class="button secondary" href="/finanzen/wertpapiere/{{$d.ID}}/bearbeiten">Bearbeiten</a><a class="button secondary" href="/finanzen/wertpapiere/{{$d.ID}}/dividenden/neu">Dividende</a><a class="button secondary" href="/finanzen/wertpapiere/{{$d.ID}}/transaktionen/neu?typ=verkauf">Verkauf</a><a class="button" href="/finanzen/wertpapiere/{{$d.ID}}/transaktionen/neu">Kauf</a></div></div>
 {{template "finnav" "securities"}}
-{{if $d.Missing}}<div class="flash error" role="status"><ul>{{range $d.Missing}}<li>{{.}} (Dividenden in dieser Währung fehlen in den Summen)</li>{{end}}</ul></div>{{end}}
+{{if $d.Missing}}<div class="flash error"><ul>{{range $d.Missing}}<li>{{.}} (Dividenden in dieser Währung fehlen in den Summen)</li>{{end}}</ul></div>{{end}}
 <p class="muted">{{kindLabel $d.Kind}}{{if $d.ISIN}} · {{$d.ISIN}}{{end}}{{if $d.Ticker}} · {{$d.Ticker}}{{end}}{{if $d.Symbol}} · Kurse: {{$d.Symbol}}{{else}} · ohne Kurssymbol{{end}}{{if $d.Archived}} · <span class="badge">archiviert {{dateDE $d.ArchivedAt}}</span>{{end}}</p>
 <div class="stats">
 <div class="stat"><span class="label">Bestand</span><span class="value">{{qty $d.Held}}</span><span class="muted small">{{if $d.HasPrice}}Kurs {{money $d.PriceCents $c}} am {{dateDE $d.PriceDate}}{{else}}kein Kurs{{end}}</span></div>
@@ -13,7 +13,7 @@
 </div>
 {{if $d.Chart}}<section class="card" aria-labelledby="kv">
 <h2 id="kv">Kursverlauf</h2>
-<div class="chart"><canvas data-chart="sec-chart" role="img" aria-label="Schlusskurse von {{$d.Name}}"></canvas></div>
+<div class="chart"><canvas data-chart="sec-chart">Schlusskurse von {{$d.Name}}</canvas></div>
 <script type="application/json" id="sec-chart">{{$d.Chart}}</script>
 </section>{{end}}
 <div class="grid-3">

@@ -20,7 +20,7 @@
 {{if .Account}}<nav class="nav" aria-label="Module">
 {{range .Nav}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>
 {{end}}</nav>
-<div class="user">{{if not .Demo}}<button type="button" class="kopie-chip" hidden data-kopie aria-live="polite"></button><a class="outbox-link" href="/offline" hidden data-outbox></a>{{end}}<details>
+<div class="user">{{if not .Demo}}<button type="button" class="kopie-chip" hidden data-kopie aria-live="polite"></button><a class="outbox-link" href="/offline" hidden data-outbox>Nicht übertragen</a>{{end}}<details>
 <summary><span class="avatar" aria-hidden="true">{{.Initial}}</span><span class="name">{{.Account.DisplayName}}</span></summary>
 <div class="menu">
 <a href="/konto">Konto</a>
@@ -32,7 +32,7 @@
 </header>
 {{if .Demo}}<p class="demo-banner">Demo mit erfundenen Daten – Änderungen werden nicht gespeichert. <a href="https://github.com/Tiliavir/almanac">Quellcode</a></p>
 {{end}}<main>
-{{if .Flash}}<p class="flash" role="status">{{.Flash}}</p>{{end}}
+{{if .Flash}}<output class="flash">{{.Flash}}</output>{{end}}
 {{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{end}}
 {{template "content" .}}
 </main>

@@ -8,13 +8,13 @@
 <div class="stat"><span class="label">Gewinn</span><span class="value {{gaincls $d.GainCents}}">{{money $d.GainCents $d.Base}}</span><span class="muted small">ohne Konten und Vorsorge</span></div>
 <div class="stat"><span class="label">Nach Steuern</span><span class="value">{{money $d.GainAfterTaxCents $d.Base}}</span><span class="muted small">{{len $d.Positions}} Positionen</span></div>
 </div>
-{{if $d.Missing}}<div class="flash error" role="status"><p>Diese Werte fehlen und sind nicht in der Summe:</p><ul>{{range $d.Missing}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+{{if $d.Missing}}<div class="flash error"><p>Diese Werte fehlen und sind nicht in der Summe:</p><ul>{{range $d.Missing}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
 <section class="card" aria-labelledby="pos">
 <h2 id="pos">Vermögensübersicht</h2>
 {{if $d.Positions}}<div class="table-wrap"><table>
 <thead><tr><th scope="col">Bezeichnung</th><th scope="col">Art</th><th scope="col" class="num">Wert</th><th scope="col" class="num">in {{$d.Base}}</th><th scope="col" class="num">Kosten</th><th scope="col" class="num">Eingezahlt</th><th scope="col" class="num">Gewinn</th><th scope="col">Stand</th></tr></thead>
 <tbody>{{range $d.Positions}}<tr>
-<td>{{if .ID}}<a href="/finanzen/anlagen/{{.ID}}">{{.Name}}</a>{{else}}<a href="/finanzen/wertpapiere">{{.Name}}</a>{{end}}</td>
+<td><a href="{{if .ID}}/finanzen/anlagen/{{.ID}}{{else}}/finanzen/wertpapiere{{end}}">{{.Name}}</a></td>
 <td>{{.KindLabel}}</td>
 <td class="num">{{money .ValueCents .Currency}}</td>
 <td class="num">{{if .HasBase}}{{money .BaseCents $d.Base}}{{else}}<span class="bad">Kurs fehlt</span>{{end}}</td>

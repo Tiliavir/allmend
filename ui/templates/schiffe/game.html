@@ -3,7 +3,7 @@
 <div class="page-title"><h1>Gegen {{$d.Opponent}}</h1><a class="button secondary" href="/schiffe/{{$d.Game.ID}}">Aktualisieren</a></div>
 <p class="muted" id="schiffe" data-events="/schiffe/{{$d.Game.ID}}/ereignisse" data-version="{{$d.Game.Version}}">{{$d.Variant.Name}} – {{$d.Variant.Rules}}{{if $d.Game.Touching}} Schiffe dürfen sich berühren.{{end}}{{if $d.Game.AutoWater}} Felder um versenkte Schiffe sind Wasser.{{end}}</p>
 {{if eq $d.Game.Status "aufstellung"}}
-{{if $d.Placed}}<p class="flash" role="status">Deine Flotte steht. Warte, bis {{$d.Opponent}} aufgestellt hat – die Seite aktualisiert sich von selbst.</p>
+{{if $d.Placed}}<output class="flash">Deine Flotte steht. Warte, bis {{$d.Opponent}} aufgestellt hat – die Seite aktualisiert sich von selbst.</output>
 {{else}}<section class="card setup-card" aria-labelledby="flotte">
 <h2 id="flotte">Deine Flotte</h2>
 <p class="muted small" id="setup-hint" hidden>Tippe ein Schiff an, um es zu drehen. Zieh {{if $d.Mines}}Schiffe und Minen{{else}}ein Schiff{{end}}, um {{if $d.Mines}}sie{{else}}es{{end}} zu verschieben. Rote Felder überlappen{{if not $d.Game.Touching}} oder berühren sich{{end}}.</p>
@@ -23,7 +23,7 @@
 </form>
 </section>{{end}}
 {{else}}
-<p class="turn" role="status">{{if eq $d.Game.Status "beendet"}}{{if $d.Won}}Gewonnen! 🎉{{else}}{{$d.Opponent}} hat gewonnen.{{end}}{{else if $d.MyTurn}}<b>Du bist am Zug</b>{{if $d.Salvo}} – wähle {{$d.Shots}} Felder.{{else if $d.Mines}} – wähle ein Schiff und tippe auf ein Feld.{{else}} – tippe auf ein Feld.{{end}}{{else}}{{$d.Opponent}} ist am Zug.{{end}}</p>
+<output class="turn">{{if eq $d.Game.Status "beendet"}}{{if $d.Won}}Gewonnen! 🎉{{else}}{{$d.Opponent}} hat gewonnen.{{end}}{{else if $d.MyTurn}}<b>Du bist am Zug</b>{{if $d.Salvo}} – wähle {{$d.Shots}} Felder.{{else if $d.Mines}} – wähle ein Schiff und tippe auf ein Feld.{{else}} – tippe auf ein Feld.{{end}}{{else}}{{$d.Opponent}} ist am Zug.{{end}}</output>
 <div class="game">
 <section class="card" aria-labelledby="ziel">
 <h2 id="ziel">Meer von {{$d.Opponent}}</h2>

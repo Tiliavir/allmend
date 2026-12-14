@@ -2,11 +2,11 @@
 {{$d := .Data}}
 <div class="page-title"><h1>Verlauf</h1><a class="button" href="/finanzen/verlauf/neu">Jahr erfassen</a></div>
 {{template "finnav" "years"}}
-{{if $d.Missing}}<div class="flash error" role="status"><ul>{{range $d.Missing}}<li>{{.}} (betroffene Jahre fehlen in der Grafik)</li>{{end}}</ul></div>{{end}}
+{{if $d.Missing}}<div class="flash error"><ul>{{range $d.Missing}}<li>{{.}} (betroffene Jahre fehlen in der Grafik)</li>{{end}}</ul></div>{{end}}
 {{if $d.Years}}{{if $d.Chart}}<section class="card" aria-labelledby="vc">
 <h2 id="vc">Vermögen je Jahr</h2>
 {{if $d.Converted}}<p class="hint">In {{$d.Unit}}, umgerechnet zum heutigen Kurs.</p>{{end}}
-<div class="chart"><canvas data-chart="years-chart" role="img" aria-label="Vermögen je Jahr nach Kategorie"></canvas></div>
+<div class="chart"><canvas data-chart="years-chart">Vermögen je Jahr nach Kategorie</canvas></div>
 <script type="application/json" id="years-chart">{{$d.Chart}}</script>
 </section>{{end}}
 <section class="card" aria-labelledby="vt">

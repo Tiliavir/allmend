@@ -26,6 +26,18 @@
   --tint-3: #ffe1d6;
   --tint-4: #ddf5e8;
   --tint-5: #ece4ff;
+  /* Finanzen chart series */
+  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
+  --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
+  /* Ausgaben categories: one tint per main category (--cb card, --cf icon
+     and frame, --cs chart). Dark values in dark.css. */
+  --cat-food_drink-b: #dcefe6; --cat-food_drink-f: #0f5c47; --cat-food_drink-s: #2e9b74;
+  --cat-home-b: #f3f0c8; --cat-home-f: #5e5000; --cat-home-s: #b8a200;
+  --cat-utilities-b: #d6ecf4; --cat-utilities-f: #0b5376; --cat-utilities-s: #3a93ba;
+  --cat-transportation-b: #f6d6e2; --cat-transportation-f: #7a2049; --cat-transportation-s: #c4477e;
+  --cat-entertainment-b: #ece3f5; --cat-entertainment-f: #5b2a80; --cat-entertainment-s: #8a5cc2;
+  --cat-life-b: #fde2d8; --cat-life-f: #86351a; --cat-life-s: #d9714a;
+  --cat-general-b: #e7e8ee; --cat-general-f: #3d4050; --cat-general-s: #8f93a6;
 }
 .m-velo { --accent: var(--velo); }
 .m-finanzen { --accent: var(--finanzen); }
@@ -146,6 +158,8 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; accent-
 /* ── messages, tables ───────────────────────────────── */
 .flash { padding: 12px 16px; border-radius: 12px; border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 10%, var(--surface)); }
 .demo-banner { margin: 0; padding: 8px 16px; text-align: center; font-size: 14px; background: color-mix(in srgb, var(--ok) 14%, var(--surface)); border-bottom: 1px solid var(--border); }
+output.flash, output.turn, #outbox-status { display: block; }
+#outbox-status[hidden] { display: none; }
 .flash.error { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
 .flash.offline { border-color: var(--border); background: color-mix(in srgb, var(--muted) 10%, var(--surface)); }
 .kopie-chip {
@@ -342,10 +356,6 @@ table.fleet input[type="text"] { width: 72px; text-transform: uppercase; }
 @media (max-width: 640px) { .map { height: 340px; } .map-tall { height: 480px; } }
 
 /* Finanzen */
-:root {
-  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
-  --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
-}
 .pos { color: var(--ok); }
 .neg { color: var(--danger); }
 .value.pos, .value.neg { font-variant-numeric: tabular-nums; }
@@ -361,27 +371,15 @@ table.kv th { font-weight: 400; color: var(--text); font-size: 14px; }
 table.kv tr.strong th, table.kv tr.strong td { font-weight: 700; border-top: 2px solid var(--border); }
 tr.note td { border-bottom: 1px solid var(--border); padding-top: 0; color: var(--muted); }
 tr.note + tr td, tr:has(+ tr.note) td { border-bottom: 0; }
-.filters fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.filters fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; flex-basis: 100%; flex-direction: row; justify-content: flex-start; }
 .filters legend { font-size: 13px; color: var(--muted); font-weight: 600; padding: 0; margin-bottom: 4px; }
 .filters label.check { min-width: 0; min-height: 32px; }
-.filters fieldset { flex-basis: 100%; flex-direction: row; justify-content: flex-start; }
 
 /* ── Ausgaben ───────────────────────────────────────── */
 .ag-who { padding-left: 28px; }
 table.entries tr.payment td { color: var(--muted); }
 table.entries tr.payment td a { color: var(--accent); }
 
-/* Ausgaben categories: one tint per main category (--cb card, --cf icon and
-   frame, --cs chart). Dark values in dark.css. */
-:root {
-  --cat-food_drink-b: #dcefe6; --cat-food_drink-f: #0f5c47; --cat-food_drink-s: #2e9b74;
-  --cat-home-b: #f3f0c8; --cat-home-f: #5e5000; --cat-home-s: #b8a200;
-  --cat-utilities-b: #d6ecf4; --cat-utilities-f: #0b5376; --cat-utilities-s: #3a93ba;
-  --cat-transportation-b: #f6d6e2; --cat-transportation-f: #7a2049; --cat-transportation-s: #c4477e;
-  --cat-entertainment-b: #ece3f5; --cat-entertainment-f: #5b2a80; --cat-entertainment-s: #8a5cc2;
-  --cat-life-b: #fde2d8; --cat-life-f: #86351a; --cat-life-s: #d9714a;
-  --cat-general-b: #e7e8ee; --cat-general-f: #3d4050; --cat-general-s: #8f93a6;
-}
 .ag-c-food_drink { --cb: var(--cat-food_drink-b); --cf: var(--cat-food_drink-f); --cs: var(--cat-food_drink-s); }
 .ag-c-home { --cb: var(--cat-home-b); --cf: var(--cat-home-f); --cs: var(--cat-home-s); }
 .ag-c-utilities { --cb: var(--cat-utilities-b); --cf: var(--cat-utilities-f); --cs: var(--cat-utilities-s); }
@@ -451,11 +449,11 @@ tr.ag-settled .icon { width: 16px; height: 16px; vertical-align: -3px; }
 /* Ausgaben: changes since the last visit (ADR-20261213-ausgaben-changes) */
 .ag-news { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 12px 16px; border-radius: 12px; font-size: 15px;
   background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); }
-.ag-pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: 1px; }
+.ag-pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: 1px;
+  background: color-mix(in srgb, var(--mk) 14%, var(--surface)); color: var(--mk); }
 .ag-k-neu { --mk: var(--ok); }
 .ag-k-geaendert { --mk: var(--accent); }
 .ag-k-geloescht { --mk: var(--danger); }
-.ag-pill { background: color-mix(in srgb, var(--mk) 14%, var(--surface)); color: var(--mk); }
 table.entries tr.ag-mark td { border-bottom: 0; }
 table.entries tr.ag-mark td:first-child, table.entries tr.ag-diffrow td:first-child { box-shadow: inset 3px 0 0 var(--mk); }
 table.entries tr.ag-k-geloescht td { color: var(--muted); }
