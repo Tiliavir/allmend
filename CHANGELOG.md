@@ -20,6 +20,19 @@ versions: [Semantic Versioning](https://semver.org/). Releasing is described in
 - Migration step 16 records the current state of every entry and recurring
   expense as the starting point; earlier edits have no old values.
 
+### Changed
+
+- SonarCloud findings fixed (222): SQL text in `internal/store` is a
+  compile-time constant (`constSQL`, checked by a test); static files are
+  served only from the embedded list; the service worker accepts messages
+  and URLs of its own origin only; accessibility of status messages, charts,
+  maps and forms; third-party GitHub Actions pinned to commit SHAs, CI runs
+  npm scripts instead of `npx`; many functions split to stay readable
+  (cognitive complexity). Intended exceptions are marked `NOSONAR` with the
+  reason (configurable Secure cookie, Google's RS256 signature, table names
+  in `db.Counts`, Go on PATH for the browser tests, the service worker's
+  sequential loop).
+
 ## [0.16.0] - 2026-12-13
 
 ### Added
