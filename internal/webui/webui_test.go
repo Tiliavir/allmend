@@ -873,11 +873,11 @@ func TestMarkmapPage(t *testing.T) {
 	}
 	// the bundle seiten.js imports must exist (tools/markmap/build.sh names it)
 	_, js := e.get(admin, "/static/seiten.js")
-	m := regexp.MustCompile(`import\("(/static/vendor/markmap[^"]*\.js)"\)`).FindStringSubmatch(js)
+	m := regexp.MustCompile(`import\("\./(vendor/markmap[^"]*\.js)"\)`).FindStringSubmatch(js)
 	if m == nil {
 		t.Fatal("seiten.js imports no markmap bundle")
 	}
-	resp, err := http.Get(e.srv.URL + m[1])
+	resp, err := http.Get(e.srv.URL + "/static/" + m[1]) // relative to /static/seiten.js
 	if err != nil {
 		t.Fatal(err)
 	}
