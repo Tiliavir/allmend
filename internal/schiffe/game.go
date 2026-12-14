@@ -3,6 +3,7 @@ package schiffe
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -184,17 +185,25 @@ func (g *Game) Blocked(target string) map[[2]int]bool {
 	n := g.Variant.Size()
 	for _, s := range g.SunkShips(target) {
 		for _, c := range s.Cells() {
-			for dx := -1; dx <= 1; dx++ {
-				for dy := -1; dy <= 1; dy++ {
-					x, y := c[0]+dx, c[1]+dy
-					if x >= 0 && y >= 0 && x < n && y < n && !s.Has(x, y) {
-						m[[2]int{x, y}] = true
-					}
+			for _, nb := range neighbours(c, n) {
+				if !s.Has(nb[0], nb[1]) {
+					m[nb] = true
 				}
 			}
 		}
 	}
 	return m
+}
+
+// neighbours are c and the cells around it on a board of size n.
+func neighbours(c [2]int, n int) [][2]int {
+	var out [][2]int
+	for x := max(c[0]-1, 0); x <= min(c[0]+1, n-1); x++ {
+		for y := max(c[1]-1, 0); y <= min(c[1]+1, n-1); y++ {
+			out = append(out, [2]int{x, y})
+		}
+	}
+	return out
 }
 
 // ShotsPerTurn for p in the current state.
@@ -225,46 +234,16 @@ func containsShip(ss []Ship, s Ship) bool {
 // Mines variant ship names the firing ship (index in p's fleet, afloat);
 // otherwise it must be NoShip.
 func (g *Game) Fire(p string, cells [][2]int, ship int, now time.Time) ([]Shot, error) {
-	if !g.IsPlayer(p) {
-		return nil, ErrNotYours
-	}
-	if g.Status != Playing {
-		return nil, ErrState
-	}
-	if g.Turn != p {
-		return nil, ErrNotTurn
-	}
-	if g.Variant.Mines() > 0 {
-		if !g.Afloat(p, ship) {
-			return nil, fmt.Errorf("%w: wähle ein Schiff, das noch schwimmt", ErrShot)
-		}
-	} else if ship != NoShip {
-		return nil, fmt.Errorf("%w: in dieser Variante feuert kein bestimmtes Schiff", ErrShot)
+	if err := g.canFire(p, ship); err != nil {
+		return nil, err
 	}
 	want := g.ShotsPerTurn(p)
 	if len(cells) != want {
 		return nil, fmt.Errorf("%w: genau %d Schuss erwartet", ErrShot, want)
 	}
 	target := g.Opponent(p)
-	n := g.Variant.Size()
-	done := hitSet(g.ShotsAt(target))
-	blocked := g.Blocked(target)
-	for _, s := range g.SunkShips(target) {
-		for _, c := range s.Cells() {
-			done[c] = true // also the cells of a ship lost on a mine
-		}
-	}
-	seen := map[[2]int]bool{}
-	for _, c := range cells {
-		switch {
-		case c[0] < 0 || c[1] < 0 || c[0] >= n || c[1] >= n:
-			return nil, fmt.Errorf("%w: außerhalb des Spielfelds", ErrShot)
-		case done[c] || seen[c]:
-			return nil, fmt.Errorf("%w: auf %s wurde schon geschossen", ErrShot, Coord(c[0], c[1]))
-		case blocked[c]:
-			return nil, fmt.Errorf("%w: %s liegt neben einem versenkten Schiff", ErrShot, Coord(c[0], c[1]))
-		}
-		seen[c] = true
+	if err := g.checkCells(target, cells); err != nil {
+		return nil, err
 	}
 	mines := map[[2]int]bool{}
 	for _, m := range g.MinesOf(target) {
@@ -273,26 +252,9 @@ func (g *Game) Fire(p string, cells [][2]int, ship int, now time.Time) ([]Shot, 
 	var fired []Shot
 	anyHit := false
 	for _, c := range cells {
-		res := Miss
-		if mines[c] {
-			res = Mine
-		}
-		for _, s := range g.FleetOf(target) {
-			if s.Has(c[0], c[1]) {
-				res, anyHit = Hit, true
-				break
-			}
-		}
-		shot := Shot{Seq: len(g.Shots) + 1, Shooter: p, X: c[0], Y: c[1], Ship: ship, Result: res, At: now}
-		g.Shots = append(g.Shots, shot)
-		if res == Hit {
-			for _, s := range g.SunkShips(target) {
-				if s.Has(c[0], c[1]) {
-					g.Shots[len(g.Shots)-1].Result = Sunk
-				}
-			}
-		}
-		fired = append(fired, g.Shots[len(g.Shots)-1])
+		shot := g.shoot(p, target, c, ship, mines[c], now)
+		anyHit = anyHit || shot.Result == Hit || shot.Result == Sunk
+		fired = append(fired, shot)
 	}
 	if len(g.SunkShips(target)) == len(g.FleetOf(target)) {
 		g.Status, g.Winner, g.Turn = Finished, p, ""
@@ -306,4 +268,64 @@ func (g *Game) Fire(p string, cells [][2]int, ship int, now time.Time) ([]Shot, 
 		g.Turn = target
 	}
 	return fired, nil
+}
+
+// canFire checks that it is p's turn and the firing ship (Mines variant
+// only) is afloat.
+func (g *Game) canFire(p string, ship int) error {
+	switch {
+	case !g.IsPlayer(p):
+		return ErrNotYours
+	case g.Status != Playing:
+		return ErrState
+	case g.Turn != p:
+		return ErrNotTurn
+	case g.Variant.Mines() > 0 && !g.Afloat(p, ship):
+		return fmt.Errorf("%w: wähle ein Schiff, das noch schwimmt", ErrShot)
+	case g.Variant.Mines() == 0 && ship != NoShip:
+		return fmt.Errorf("%w: in dieser Variante feuert kein bestimmtes Schiff", ErrShot)
+	}
+	return nil
+}
+
+// checkCells refuses cells off the board, shot at before (also the cells of
+// a ship lost on a mine), twice in cells or next to a sunk ship.
+func (g *Game) checkCells(target string, cells [][2]int) error {
+	n := g.Variant.Size()
+	done := hitSet(g.ShotsAt(target))
+	for _, s := range g.SunkShips(target) {
+		for _, c := range s.Cells() {
+			done[c] = true
+		}
+	}
+	blocked := g.Blocked(target)
+	seen := map[[2]int]bool{}
+	for _, c := range cells {
+		switch {
+		case c[0] < 0 || c[1] < 0 || c[0] >= n || c[1] >= n:
+			return fmt.Errorf("%w: außerhalb des Spielfelds", ErrShot)
+		case done[c] || seen[c]:
+			return fmt.Errorf("%w: auf %s wurde schon geschossen", ErrShot, Coord(c[0], c[1]))
+		case blocked[c]:
+			return fmt.Errorf("%w: %s liegt neben einem versenkten Schiff", ErrShot, Coord(c[0], c[1]))
+		}
+		seen[c] = true
+	}
+	return nil
+}
+
+// shoot records p's shot at c on target's board.
+func (g *Game) shoot(p, target string, c [2]int, ship int, mine bool, now time.Time) Shot {
+	res := Miss
+	if mine {
+		res = Mine
+	}
+	if slices.ContainsFunc(g.FleetOf(target), func(s Ship) bool { return s.Has(c[0], c[1]) }) {
+		res = Hit
+	}
+	g.Shots = append(g.Shots, Shot{Seq: len(g.Shots) + 1, Shooter: p, X: c[0], Y: c[1], Ship: ship, Result: res, At: now})
+	if res == Hit && slices.ContainsFunc(g.SunkShips(target), func(s Ship) bool { return s.Has(c[0], c[1]) }) {
+		g.Shots[len(g.Shots)-1].Result = Sunk
+	}
+	return g.Shots[len(g.Shots)-1]
 }
