@@ -191,7 +191,14 @@ func TestPages(t *testing.T) {
 	if p, err = svc.Toggle(ctx, other, p.Slug, 1, 0, "Brot"); err != nil || p.Body != "- [x] Milch\n- [x] Brot\n" {
 		t.Fatalf("toggle by text: %q %v", p.Body, err)
 	}
-	// Stale save is rejected.
+	pageRights(t, s, svc, owner, other, p)
+}
+
+// pageRights: a stale save is rejected, a private page looks not found, a
+// reader may not change it; deleting keeps the revisions.
+func pageRights(t *testing.T, s *store.Store, svc pages.Service, owner, other account.Account, p pages.Page) {
+	t.Helper()
+	ctx := context.Background()
 	if _, err := svc.Save(ctx, owner, p.Slug, 1, "Einkaufsliste", "überschrieben"); !errors.Is(err, pages.ErrConflict) {
 		t.Fatalf("stale save: %v", err)
 	}

@@ -13,6 +13,30 @@ import (
 	"github.com/tiliavir/allmend/internal/migrations"
 )
 
+// newBackup checks that dir keeps two manual backups and the pre-migration
+// one; it returns the new manual backup.
+func newBackup(t *testing.T, dir string) string {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(dir, "*.db"))
+	var manual, pre int
+	var copyPath string
+	for _, f := range files {
+		switch {
+		case strings.HasSuffix(f, "-manual.db"):
+			manual++
+			if !strings.Contains(f, "20210101") {
+				copyPath = f
+			}
+		case strings.Contains(f, "-pre-v"):
+			pre++
+		}
+	}
+	if manual != 2 || pre != 1 {
+		t.Fatalf("backup dir: %d manual, %d pre-migration: %v", manual, pre, files)
+	}
+	return copyPath
+}
+
 func TestBackup(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -45,24 +69,7 @@ func TestBackup(t *testing.T) {
 		strings.Contains(out, "20210101") {
 		t.Errorf("unexpected report:\n%s", out)
 	}
-	files, _ := filepath.Glob(filepath.Join(cfg.BackupDir(), "*.db"))
-	var manual, pre int
-	var copyPath string
-	for _, f := range files {
-		switch {
-		case strings.HasSuffix(f, "-manual.db"):
-			manual++
-			if !strings.Contains(f, "20210101") {
-				copyPath = f
-			}
-		case strings.Contains(f, "-pre-v"):
-			pre++
-		}
-	}
-	if manual != 2 || pre != 1 {
-		t.Fatalf("backup dir: %d manual, %d pre-migration: %v", manual, pre, files)
-	}
-	c, err := db.Open(ctx, copyPath)
+	c, err := db.Open(ctx, newBackup(t, cfg.BackupDir()))
 	if err != nil {
 		t.Fatal(err)
 	}

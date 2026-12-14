@@ -32,6 +32,9 @@ versions: [Semantic Versioning](https://semver.org/). Releasing is described in
   reason (configurable Secure cookie, Google's RS256 signature, table names
   in `db.Counts`, Go on PATH for the browser tests, the service worker's
   sequential loop).
+- `make lint` (and CI) checks what Sonar checks mechanically: cognitive
+  complexity ≤ 15 (gocognit, Biome), nested ternaries, optional chains and
+  `await` in loops (Biome).
 
 ## [0.16.0] - 2026-12-13
 
