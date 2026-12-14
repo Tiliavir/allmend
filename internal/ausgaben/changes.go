@@ -292,13 +292,8 @@ func NewsOfRecurring(vs []RecurringVersion, member string, seen time.Time) (Recu
 	cur := vs[len(vs)-1]
 	last := vs[own[len(own)-1]]
 	n := RecurringNews{Now: cur.Recurring, At: last.At}
-	nextMoved := false
-	for _, i := range own[base+1:] {
-		n.By = appendBy(n.By, vs[i].By)
-		if i > 0 && vs[i].Action == Update && vs[i].Next != vs[i-1].Next {
-			nextMoved = true
-		}
-	}
+	var nextMoved bool
+	n.By, nextMoved = recurringBy(vs, own[base+1:])
 	if base >= 0 {
 		n.Old = vs[own[base]].Recurring
 	}
@@ -309,14 +304,32 @@ func NewsOfRecurring(vs []RecurringVersion, member string, seen time.Time) (Recu
 		n.Mark = New
 	default:
 		n.Mark = Changed
-		for _, f := range RecurringFields(n.Old, last.Recurring) {
-			if f != FNext || nextMoved {
-				n.Fields = append(n.Fields, f)
-			}
-		}
-		if len(n.Fields) == 0 {
+		if n.Fields = recurringFields(n.Old, last.Recurring, nextMoved); len(n.Fields) == 0 {
 			return RecurringNews{}, false
 		}
 	}
 	return n, true
+}
+
+// recurringBy are the authors of the versions at idx and whether one of
+// them moved Next by hand (bookings move it too, but are no news).
+func recurringBy(vs []RecurringVersion, idx []int) (by []string, nextMoved bool) {
+	for _, i := range idx {
+		by = appendBy(by, vs[i].By)
+		if i > 0 && vs[i].Action == Update && vs[i].Next != vs[i-1].Next {
+			nextMoved = true
+		}
+	}
+	return by, nextMoved
+}
+
+// recurringFields are the changed fields; Next only if moved by hand.
+func recurringFields(old, now Recurring, nextMoved bool) []Field {
+	var out []Field
+	for _, f := range RecurringFields(old, now) {
+		if f != FNext || nextMoved {
+			out = append(out, f)
+		}
+	}
+	return out
 }

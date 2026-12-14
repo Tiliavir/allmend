@@ -78,12 +78,23 @@ func (s *Service) Open(ctx context.Context, a account.Account, groupID string, q
 		return v, err
 	}
 	v.Deleted = len(deleted)
-	for _, b := range Balances(g, es) {
+	v.addBalances(Balances(g, es))
+	v.addRecurrings(rs)
+	v.addEntries(es)
+	return v, nil
+}
+
+func (v *GroupView) addBalances(bs []Balance) {
+	for _, b := range bs {
 		if v.inCurrency(b.Currency) {
 			v.Balances = append(v.Balances, b)
 			v.Transfers = append(v.Transfers, Settle(b)...)
 		}
 	}
+}
+
+// addRecurrings lists rs with their news, and those ended since the last visit.
+func (v *GroupView) addRecurrings(rs []Recurring) {
 	for _, r := range rs {
 		row := RecurringRow{Recurring: r}
 		if n, ok := v.News.Recurring(r.ID); ok {
@@ -91,11 +102,16 @@ func (s *Service) Open(ctx context.Context, a account.Account, groupID string, q
 		}
 		v.Recurrings = append(v.Recurrings, row)
 	}
-	for _, n := range v.News.Recurrings { // ended since the last visit
+	for _, n := range v.News.Recurrings {
 		if n.Mark == Deleted {
 			v.Recurrings = append(v.Recurrings, RecurringRow{Recurring: n.Now, News: &n})
 		}
 	}
+}
+
+// addEntries lists the open entries, the settled points and counts the
+// news the list does not show.
+func (v *GroupView) addEntries(es []Entry) {
 	open, settled := SplitSettled(es)
 	isOpen := map[string]bool{}
 	for _, e := range open {
@@ -104,16 +120,7 @@ func (s *Service) Open(ctx context.Context, a account.Account, groupID string, q
 			v.Rows = append(v.Rows, rowOf(e, v.News))
 		}
 	}
-	// Entries deleted since the last visit stay in the list until then.
-	for _, n := range v.News.Entries {
-		if n.Mark == Deleted && v.inCurrency(n.Now.Currency) {
-			i := slices.IndexFunc(v.Rows, func(x Row) bool { return x.Date < n.Now.Date })
-			if i < 0 {
-				i = len(v.Rows)
-			}
-			v.Rows = slices.Insert(v.Rows, i, Row{Entry: n.Now, News: &n})
-		}
-	}
+	v.addDeletedRows()
 	v.Elsewhere = Elsewhere{Currencies: map[string]int{}}
 	for _, n := range v.News.Entries {
 		switch {
@@ -128,7 +135,21 @@ func (s *Service) Open(ctx context.Context, a account.Account, groupID string, q
 			v.Settled = append(v.Settled, st)
 		}
 	}
-	return v, nil
+}
+
+// addDeletedRows keeps entries deleted since the last visit in the list
+// until then, at their date.
+func (v *GroupView) addDeletedRows() {
+	for _, n := range v.News.Entries {
+		if n.Mark != Deleted || !v.inCurrency(n.Now.Currency) {
+			continue
+		}
+		i := slices.IndexFunc(v.Rows, func(x Row) bool { return x.Date < n.Now.Date })
+		if i < 0 {
+			i = len(v.Rows)
+		}
+		v.Rows = slices.Insert(v.Rows, i, Row{Entry: n.Now, News: &n})
+	}
 }
 
 // inCurrency reports whether the view shows currency c.
@@ -179,6 +200,19 @@ func (s *Service) Archive(ctx context.Context, a account.Account, groupID string
 	if err != nil {
 		return ArchiveView{}, err
 	}
+	done := settledRows(es, news)
+	v := ArchiveView{Group: g, ShowDeleted: q.Deleted, HasSettled: len(done) > 0, Deleted: len(deleted)}
+	if q.Deleted {
+		done = deletedRows(deleted)
+	}
+	if err := v.show(done, q); err != nil {
+		return ArchiveView{}, err
+	}
+	return v, nil
+}
+
+// settledRows are the entries before their currency's last settled point.
+func settledRows(es []Entry, news News) []Row {
 	open, _ := SplitSettled(es)
 	isOpen := map[string]bool{}
 	for _, e := range open {
@@ -190,37 +224,46 @@ func (s *Service) Archive(ctx context.Context, a account.Account, groupID string
 			done = append(done, rowOf(e, news))
 		}
 	}
-	v := ArchiveView{Group: g, ShowDeleted: q.Deleted, HasSettled: len(done) > 0, Deleted: len(deleted)}
-	if q.Deleted {
-		done = done[:0]
-		for _, x := range deleted {
-			done = append(done, Row{Entry: x.Entry, News: &EntryNews{Mark: Deleted, Now: x.Entry, By: []string{x.By}, At: x.At}})
-		}
+	return done
+}
+
+// deletedRows shows deleted entries as their last version.
+func deletedRows(deleted []EntryVersion) []Row {
+	out := make([]Row, 0, len(deleted))
+	for _, x := range deleted {
+		out = append(out, Row{Entry: x.Entry, News: &EntryNews{Mark: Deleted, Now: x.Entry, By: []string{x.By}, At: x.At}})
 	}
-	all := make([]Entry, len(done))
-	for i, r := range done {
+	return out
+}
+
+// show sets the filters of q (unknown values: ErrNotFound) and the rows
+// that pass them.
+func (v *ArchiveView) show(rows []Row, q ArchiveQuery) error {
+	all := make([]Entry, len(rows))
+	for i, r := range rows {
 		all[i] = r.Entry
 	}
 	v.Currencies = currencies(all)
 	if q.Currency != "" && !slices.Contains(v.Currencies, q.Currency) {
-		return ArchiveView{}, ErrNotFound
+		return ErrNotFound
 	}
 	v.Currency = q.Currency
-	for _, r := range done {
-		if y := r.Date[:4]; (q.Currency == "" || r.Currency == q.Currency) && !slices.Contains(v.Years, y) {
+	inCurrency := func(r Row) bool { return q.Currency == "" || r.Currency == q.Currency }
+	for _, r := range rows {
+		if y := r.Date[:4]; inCurrency(r) && !slices.Contains(v.Years, y) {
 			v.Years = append(v.Years, y)
 		}
 	}
 	if q.Year != "" && !slices.Contains(v.Years, q.Year) {
-		return ArchiveView{}, ErrNotFound
+		return ErrNotFound
 	}
 	v.Year = q.Year
-	for _, r := range done {
-		if (q.Currency == "" || r.Currency == q.Currency) && (q.Year == "" || strings.HasPrefix(r.Date, q.Year)) {
+	for _, r := range rows {
+		if inCurrency(r) && (q.Year == "" || strings.HasPrefix(r.Date, q.Year)) {
 			v.Rows = append(v.Rows, r)
 		}
 	}
-	return v, nil
+	return nil
 }
 
 // GroupItem is a group in the list of a member's groups.

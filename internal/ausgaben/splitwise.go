@@ -66,126 +66,154 @@ func ParseSplitwise(r io.Reader, g Group, names map[string]string) ([]Entry, err
 	if len(header) > 0 {
 		header[0] = strings.TrimPrefix(header[0], "\ufeff")
 	}
-	var p Problems
-	fixed := []string{"Date", "Description", "Category", "Cost", "Currency"}
-	if len(header) < len(fixed)+MinMembers || !slices.Equal(header[:len(fixed)], fixed) {
+	if len(header) < len(swFixed)+MinMembers || !slices.Equal(header[:len(swFixed)], swFixed) {
 		return nil, (&Problems{"Kopfzeile passt nicht zu einem Splitwise-Export (Date,Description,Category,Cost,Currency,Personen…)"}).Err()
 	}
-	cols := header[len(fixed):]
-	ids := make([]string, len(cols))
-	for i, c := range cols {
+	im := &swImport{g: g, fields: len(header), cols: header[len(swFixed):], computed: map[string][]int64{}, totals: map[string][]int64{}}
+	if im.mapColumns(names); len(im.p) > 0 {
+		return nil, im.p.Err()
+	}
+	if err := im.readRows(cr); err != nil {
+		return nil, err
+	}
+	if len(im.p) > 0 {
+		return nil, im.p.Err() // balances would only repeat the row problems
+	}
+	im.checkBalances()
+	if len(im.out) == 0 && len(im.p) == 0 {
+		im.p.add(true, "Keine Buchungen in der Datei")
+	}
+	if len(im.p) > 0 {
+		return nil, im.p.Err()
+	}
+	return im.out, nil
+}
+
+// swFixed are the columns of a Splitwise export before the person columns.
+var swFixed = []string{"Date", "Description", "Category", "Cost", "Currency"}
+
+// swImport is the state of one Splitwise import.
+type swImport struct {
+	g        Group
+	fields   int      // per row
+	cols     []string // person columns
+	ids      []string // member per person column
+	computed map[string][]int64
+	totals   map[string][]int64 // the "Total balance" rows per currency
+	out      []Entry
+	p        Problems
+}
+
+// mapColumns maps every person column to a member; every member needs one.
+func (im *swImport) mapColumns(names map[string]string) {
+	im.ids = make([]string, len(im.cols))
+	for i, c := range im.cols {
 		id, ok := names[c]
 		switch {
 		case !ok:
-			p.add(true, fmt.Sprintf("Spalte „%s“ ist niemandem zugeordnet", c))
-		case !g.IsMember(id):
-			p.add(true, fmt.Sprintf("Spalte „%s“ ist niemandem aus der Gruppe zugeordnet", c))
-		case slices.Contains(ids, id):
-			p.add(true, fmt.Sprintf("Spalte „%s“: diese Person hat schon eine Spalte", c))
+			im.p.add(true, fmt.Sprintf("Spalte „%s“ ist niemandem zugeordnet", c))
+		case !im.g.IsMember(id):
+			im.p.add(true, fmt.Sprintf("Spalte „%s“ ist niemandem aus der Gruppe zugeordnet", c))
+		case slices.Contains(im.ids, id):
+			im.p.add(true, fmt.Sprintf("Spalte „%s“: diese Person hat schon eine Spalte", c))
 		}
-		ids[i] = id
+		im.ids[i] = id
 	}
-	for _, m := range g.Members {
-		p.add(!slices.Contains(ids, m), "Eine Person der Gruppe hat keine Spalte in der Datei")
+	for _, m := range im.g.Members {
+		im.p.add(!slices.Contains(im.ids, m), "Eine Person der Gruppe hat keine Spalte in der Datei")
 	}
-	if len(p) > 0 {
-		return nil, p.Err()
-	}
+}
 
-	var out []Entry
-	computed := map[string][]int64{}
-	totals := map[string][]int64{}
+// readRows reads the rows after the header; row problems are collected,
+// an unreadable file is an error.
+func (im *swImport) readRows(cr *csv.Reader) error {
 	for {
 		rec, err := cr.Read() // skips the blank lines between Splitwise's blocks
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
 		var pe *csv.ParseError
 		if errors.As(err, &pe) {
-			return nil, (&Problems{fmt.Sprintf("Zeile %d: kein gültiges CSV", pe.Line)}).Err()
+			return (&Problems{fmt.Sprintf("Zeile %d: kein gültiges CSV", pe.Line)}).Err()
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		line, _ := cr.FieldPos(0)
-		if len(out) >= maxImportRows {
-			return nil, (&Problems{"Zu viele Zeilen"}).Err()
+		if len(im.out) >= maxImportRows {
+			return (&Problems{"Zu viele Zeilen"}).Err()
 		}
-		bad := func(msg string) { p.add(true, fmt.Sprintf("Zeile %d: %s", line, msg)) }
-		if len(rec) != len(header) {
-			bad(fmt.Sprintf("%d statt %d Felder", len(rec), len(header)))
-			continue
+		if msg := im.row(rec); msg != "" {
+			line, _ := cr.FieldPos(0)
+			im.p.add(true, fmt.Sprintf("Zeile %d: %s", line, msg))
 		}
-		cur := rec[4]
-		if !ValidCurrency(cur) {
-			bad(fmt.Sprintf("Währung „%s“ ungültig", cur))
-			continue
-		}
-		nets := make([]int64, len(ids))
-		ok := true
-		for i, s := range rec[len(fixed):] {
-			if nets[i], ok = swCents(s, swNetRe); !ok {
-				bad(fmt.Sprintf("Betrag „%s“ in Spalte „%s“ ungültig", s, cols[i]))
-				break
-			}
-		}
+	}
+}
+
+// row takes one booking or "Total balance" row; the result says what is wrong.
+func (im *swImport) row(rec []string) string {
+	if len(rec) != im.fields {
+		return fmt.Sprintf("%d statt %d Felder", len(rec), im.fields)
+	}
+	cur := rec[4]
+	if !ValidCurrency(cur) {
+		return fmt.Sprintf("Währung „%s“ ungültig", cur)
+	}
+	nets := make([]int64, len(im.ids))
+	for i, s := range rec[len(swFixed):] {
+		n, ok := swCents(s, swNetRe)
 		if !ok {
-			continue
+			return fmt.Sprintf("Betrag „%s“ in Spalte „%s“ ungültig", s, im.cols[i])
 		}
-		if rec[1] == "Total balance" {
-			if _, dup := totals[cur]; dup {
-				bad("Saldo für " + cur + " doppelt")
-			}
-			totals[cur] = nets
-			continue
-		}
-		if len(totals) > 0 {
-			bad("Buchung nach dem Saldo")
-			continue
-		}
-		e, msg := swEntry(g, rec, ids, nets)
-		if msg != "" {
-			bad(msg)
-			continue
-		}
-		if computed[cur] == nil {
-			computed[cur] = make([]int64, len(ids))
-		}
-		for i, n := range nets {
-			computed[cur][i] += n
-		}
-		out = append(out, e)
+		nets[i] = n
 	}
-	if len(p) > 0 {
-		return nil, p.Err() // balances would only repeat the row problems
+	if rec[1] == "Total balance" {
+		_, dup := im.totals[cur]
+		im.totals[cur] = nets
+		if dup {
+			return "Saldo für " + cur + " doppelt"
+		}
+		return ""
 	}
-	if len(totals) == 0 {
-		p.add(true, "Die Saldo-Zeilen („Total balance“) fehlen – ist die Datei vollständig?")
+	if len(im.totals) > 0 {
+		return "Buchung nach dem Saldo"
+	}
+	e, msg := swEntry(im.g, rec, im.ids, nets)
+	if msg != "" {
+		return msg
+	}
+	if im.computed[cur] == nil {
+		im.computed[cur] = make([]int64, len(im.ids))
+	}
+	for i, n := range nets {
+		im.computed[cur][i] += n
+	}
+	im.out = append(im.out, e)
+	return ""
+}
+
+// checkBalances compares the "Total balance" rows with the bookings.
+func (im *swImport) checkBalances() {
+	if len(im.totals) == 0 {
+		im.p.add(true, "Die Saldo-Zeilen („Total balance“) fehlen – ist die Datei vollständig?")
+		return
 	}
 	curs := map[string]bool{}
-	for c := range computed {
+	for c := range im.computed {
 		curs[c] = true
 	}
-	for c := range totals {
+	for c := range im.totals {
 		curs[c] = true
 	}
 	for c := range curs {
-		want, have := totals[c], computed[c]
+		want, have := im.totals[c], im.computed[c]
 		if want == nil {
-			want = make([]int64, len(ids))
+			want = make([]int64, len(im.ids))
 		}
 		if have == nil {
-			have = make([]int64, len(ids))
+			have = make([]int64, len(im.ids))
 		}
-		p.add(len(totals) > 0 && !slices.Equal(want, have), "Saldo in "+c+" stimmt nicht mit den Buchungen überein – ist die Datei vollständig?")
+		im.p.add(!slices.Equal(want, have), "Saldo in "+c+" stimmt nicht mit den Buchungen überein – ist die Datei vollständig?")
 	}
-	if len(out) == 0 && len(p) == 0 {
-		p.add(true, "Keine Buchungen in der Datei")
-	}
-	if len(p) > 0 {
-		return nil, p.Err()
-	}
-	return out, nil
 }
 
 // swEntry converts one booking row; msg says what is wrong.
@@ -202,34 +230,12 @@ func swEntry(g Group, rec, ids []string, nets []int64) (Entry, string) {
 	if e.Description == "" {
 		return e, "Beschreibung fehlt"
 	}
-	var sum int64
-	payer, receivers := -1, 0
-	for i, n := range nets {
-		sum += n
-		if n > 0 {
-			if payer >= 0 {
-				return e, "mehrere Personen haben bezahlt – das wird nicht unterstützt"
-			}
-			payer = i
-		}
-		if n < 0 {
-			receivers++
-		}
-	}
-	if sum != 0 {
-		return e, "die Personen-Spalten ergeben nicht null"
+	payer, receivers, msg := swPayer(nets)
+	if msg != "" {
+		return e, msg
 	}
 	if e.Category == "Payment" {
-		if payer < 0 || receivers != 1 || nets[payer] != cost {
-			return e, "Zahlung passt nicht zum Betrag"
-		}
-		e.Kind, e.Category, e.PaidBy = Payment, "", ids[payer]
-		for i, n := range nets {
-			if n < 0 {
-				e.Shares = []Share{{ids[i], cost}}
-			}
-		}
-		return e, ""
+		return swPayment(e, ids, nets, payer, receivers)
 	}
 	sub, ok := FromSplitwise(e.Category)
 	if !ok {
@@ -243,6 +249,50 @@ func swEntry(g Group, rec, ids []string, nets []int64) (Entry, string) {
 	if cost-nets[payer] < 0 {
 		return e, "Anteil der zahlenden Person wäre negativ"
 	}
+	e.Shares = swShares(g, ids, nets, payer, cost)
+	return e, ""
+}
+
+// swPayer finds the one person who paid (net > 0; -1 if nobody) and counts
+// those who owe; msg says what is wrong.
+func swPayer(nets []int64) (payer, receivers int, msg string) {
+	var sum int64
+	payer = -1
+	for i, n := range nets {
+		sum += n
+		if n > 0 && payer >= 0 {
+			return payer, receivers, "mehrere Personen haben bezahlt – das wird nicht unterstützt"
+		}
+		if n > 0 {
+			payer = i
+		}
+		if n < 0 {
+			receivers++
+		}
+	}
+	if sum != 0 {
+		return payer, receivers, "die Personen-Spalten ergeben nicht null"
+	}
+	return payer, receivers, ""
+}
+
+// swPayment converts a "Payment" row: one person pays another the cost.
+func swPayment(e Entry, ids []string, nets []int64, payer, receivers int) (Entry, string) {
+	if payer < 0 || receivers != 1 || nets[payer] != e.Amount {
+		return e, "Zahlung passt nicht zum Betrag"
+	}
+	e.Kind, e.Category, e.PaidBy = Payment, "", ids[payer]
+	for i, n := range nets {
+		if n < 0 {
+			e.Shares = []Share{{ids[i], e.Amount}}
+		}
+	}
+	return e, ""
+}
+
+// swShares are the members' shares of an expense of cost paid by payer.
+func swShares(g Group, ids []string, nets []int64, payer int, cost int64) []Share {
+	var shares []Share
 	for _, m := range g.Members {
 		i := slices.Index(ids, m)
 		owed := -nets[i]
@@ -250,8 +300,8 @@ func swEntry(g Group, rec, ids []string, nets []int64) (Entry, string) {
 			owed = cost - nets[i]
 		}
 		if owed > 0 {
-			e.Shares = append(e.Shares, Share{m, owed})
+			shares = append(shares, Share{m, owed})
 		}
 	}
-	return e, ""
+	return shares
 }
