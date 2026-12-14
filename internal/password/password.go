@@ -70,7 +70,7 @@ func (out *params) setCosts(s string) error {
 			return fmt.Errorf("password: bad parameter %q", kv)
 		}
 		seen[k] = true
-		if err := out.setCost(k, n); err != nil {
+		if err := out.setCost(k, uint32(n)); err != nil {
 			return err
 		}
 	}
@@ -80,12 +80,12 @@ func (out *params) setCosts(s string) error {
 	return nil
 }
 
-func (out *params) setCost(k string, n uint64) error {
+func (out *params) setCost(k string, n uint32) error {
 	switch k {
 	case "m":
-		out.m = uint32(n)
+		out.m = n
 	case "t":
-		out.t = uint32(n)
+		out.t = n
 	case "p":
 		if n > 255 {
 			return errors.New("password: p out of range")
