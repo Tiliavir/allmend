@@ -100,80 +100,10 @@ func TestPlacesTripsAndHistory(t *testing.T) {
 	svc := &places.Service{Repo: s.Places(), Accounts: s.Accounts(), Now: func() time.Time { return now }, Loc: zurich}
 	anna := account.Account{ID: "anna"}
 
-	kml := `<kml><Document><name>See</name><TimeSpan><begin>2025-09-20</begin><end>2025-09-22</end></TimeSpan>
-<Placemark><name>Konstanz</name><Point><coordinates>9.17,47.66</coordinates></Point></Placemark>
-<Placemark><name>Weg</name><LineString><coordinates>9.17,47.66 9.27,47.69</coordinates></LineString></Placemark></Document></kml>`
-	l, err := svc.ImportTrip(ctx, anna, `C:\Reisen\see.kml`, []byte(kml), places.TripForm{Description: "Mit Velo"})
-	if err != nil || l.Name != "See" || l.Description != "Mit Velo" || l.SourceFile != "see.kml" || l.DateTo != "2025-09-22" {
-		t.Fatalf("import %+v %v", l, err)
-	}
-	if _, err := svc.ImportTrip(ctx, anna, "again.kml", []byte(kml), places.TripForm{}); !errors.Is(err, places.ErrDuplicate) {
-		t.Errorf("same file twice: %v", err)
-	}
-	noRange := strings.Replace(kml, "<TimeSpan><begin>2025-09-20</begin><end>2025-09-22</end></TimeSpan>", "", 1)
-	var inv *places.InvalidError
-	if _, err := svc.ImportTrip(ctx, anna, "b.kml", []byte(noRange), places.TripForm{}); !errors.As(err, &inv) {
-		t.Errorf("trip without range: %v", err)
-	}
-	if _, err := svc.ImportTrip(ctx, anna, "b.kml", []byte(noRange), places.TripForm{DateFrom: "2025-01-01", DateTo: "2025-01-03"}); err != nil {
-		t.Errorf("range from form: %v", err)
-	}
-	if _, _, err := s.Places().List(ctx, "ben", l.ID); !errors.Is(err, places.ErrNotFound) {
-		t.Error("other owner sees trip")
-	}
-
-	seg := func(at, lat string) string {
-		return `{"startTime":"` + at + `","endTime":"` + at + `","timelinePath":[{"point":"` + lat + `°, 7.5°","time":"` + at + `"}]}`
-	}
-	file := func(segs ...string) *strings.Reader {
-		return strings.NewReader(`{"semanticSegments":[` + strings.Join(segs, ",") + `]}`)
-	}
-	r1, err := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-01T10:00:00.000+01:00", "47.1"), seg("2026-11-02T10:00:00.000+01:00", "47.2"),
-		`{"startTime":"2026-11-02T11:00:00.000+01:00","endTime":"2026-11-03T08:00:00.000+01:00","visit":{"hierarchyLevel":0,"topCandidate":{"semanticType":"WORK","placeLocation":{"latLng":"47.3°, 7.5°"}}}}`))
-	if err != nil || r1.Import.Points != 2 || r1.Import.Stays != 1 || r1.Gap {
-		t.Fatalf("first import %+v %v", r1, err)
-	}
-	// Append only: older entries are skipped; the newest stay start is the mark.
-	r2, err := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-02T10:00:00.000+01:00", "47.2"), seg("2026-11-02T10:30:00.000+01:00", "47.9"), seg("2026-11-04T10:00:00.000+01:00", "47.4")))
-	if err != nil || r2.Import.Points != 1 || r2.Import.Skipped != 2 || r2.Gap {
-		t.Fatalf("second import %+v %v", r2, err)
-	}
-	r3, err := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-10T10:00:00.000+01:00", "47.5")))
-	if err != nil || !r3.Gap || r3.Import.Points != 1 {
-		t.Fatalf("gap %+v %v", r3, err)
-	}
-	r4, err := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-10T10:00:00.000+01:00", "47.5")))
-	if err != nil || r4.Import.ID != "" || r4.Import.Skipped != 1 {
-		t.Fatalf("nothing new %+v %v", r4, err)
-	}
-	// A bad entry at the end: the points written before it are rolled back.
-	if _, err := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-11T10:00:00.000+01:00", "47.6"), seg("2026-11-12T10:00:00.000+01:00", "95.0"))); err == nil {
-		t.Fatal("bad entry accepted")
-	}
+	l := importTrips(t, s, svc, anna)
+	r1, r3 := importTimelines(t, svc, anna)
+	checkHistory(t, s, svc, anna, r1, r3)
 	p := s.Places()
-	if days, _ := p.Days(ctx, "anna"); strings.Join(days, " ") != "2026-11-01 2026-11-02 2026-11-04 2026-11-10" {
-		t.Errorf("days %v", days)
-	}
-	if st, _ := p.StaysOn(ctx, "anna", "2026-11-03"); len(st) != 1 || st[0].Label() != "Arbeit" {
-		t.Errorf("stay over midnight %+v", st)
-	}
-	if pts, _ := p.PointsBetween(ctx, "anna", "2026-11-01", "2026-11-02"); len(pts) != 2 || *pts[0].Offset != 60 {
-		t.Errorf("between %+v", pts)
-	}
-	if days, _ := p.Days(ctx, "ben"); len(days) != 0 {
-		t.Error("other owner sees history")
-	}
-	// Undo the third import: the mark falls back, so the same file adds it again.
-	if err := p.DeleteImport(ctx, "anna", r3.Import.ID); err != nil {
-		t.Fatal(err)
-	}
-	if r5, _ := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-10T10:00:00.000+01:00", "47.5"))); r5.Import.Points != 1 {
-		t.Errorf("after undo %+v", r5)
-	}
-	if err := p.DeleteImport(ctx, "ben", r1.Import.ID); !errors.Is(err, places.ErrNotFound) {
-		t.Errorf("other owner deleted import: %v", err)
-	}
-
 	cells, err := svc.Heat(ctx, anna, 3, places.Box{South: -90, West: -180, North: 90, East: 180})
 	total := 0
 	for _, c := range cells {
@@ -197,5 +127,105 @@ func TestPlacesTripsAndHistory(t *testing.T) {
 	_ = s.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM places WHERE name = 'Konstanz'`).Scan(&left)
 	if left != 1 {
 		t.Errorf("places left %d (want only the other trip's)", left)
+	}
+}
+
+// importTrips: a trip from KML once, its range from the file or the form;
+// nobody else sees it. It returns the first trip.
+func importTrips(t *testing.T, s *store.Store, svc *places.Service, anna account.Account) places.List {
+	t.Helper()
+	ctx := context.Background()
+	kml := `<kml><Document><name>See</name><TimeSpan><begin>2025-09-20</begin><end>2025-09-22</end></TimeSpan>
+<Placemark><name>Konstanz</name><Point><coordinates>9.17,47.66</coordinates></Point></Placemark>
+<Placemark><name>Weg</name><LineString><coordinates>9.17,47.66 9.27,47.69</coordinates></LineString></Placemark></Document></kml>`
+	l, err := svc.ImportTrip(ctx, anna, `C:\Reisen\see.kml`, []byte(kml), places.TripForm{Description: "Mit Velo"})
+	if err != nil || l.Name != "See" || l.Description != "Mit Velo" || l.SourceFile != "see.kml" || l.DateTo != "2025-09-22" {
+		t.Fatalf("import %+v %v", l, err)
+	}
+	if _, err := svc.ImportTrip(ctx, anna, "again.kml", []byte(kml), places.TripForm{}); !errors.Is(err, places.ErrDuplicate) {
+		t.Errorf("same file twice: %v", err)
+	}
+	noRange := strings.Replace(kml, "<TimeSpan><begin>2025-09-20</begin><end>2025-09-22</end></TimeSpan>", "", 1)
+	var inv *places.InvalidError
+	if _, err := svc.ImportTrip(ctx, anna, "b.kml", []byte(noRange), places.TripForm{}); !errors.As(err, &inv) {
+		t.Errorf("trip without range: %v", err)
+	}
+	if _, err := svc.ImportTrip(ctx, anna, "b.kml", []byte(noRange), places.TripForm{DateFrom: "2025-01-01", DateTo: "2025-01-03"}); err != nil {
+		t.Errorf("range from form: %v", err)
+	}
+	if _, _, err := s.Places().List(ctx, "ben", l.ID); !errors.Is(err, places.ErrNotFound) {
+		t.Error("other owner sees trip")
+	}
+	return l
+}
+
+func timelineSeg(at, lat string) string {
+	return `{"startTime":"` + at + `","endTime":"` + at + `","timelinePath":[{"point":"` + lat + `°, 7.5°","time":"` + at + `"}]}`
+}
+
+func timelineFile(segs ...string) *strings.Reader {
+	return strings.NewReader(`{"semanticSegments":[` + strings.Join(segs, ",") + `]}`)
+}
+
+// importTimelines: the history is appended only; a gap is reported, nothing
+// new stores nothing, a bad entry rolls back. It returns the first and the
+// third import.
+func importTimelines(t *testing.T, svc *places.Service, anna account.Account) (r1, r3 places.ImportResult) {
+	t.Helper()
+	ctx := context.Background()
+	seg, file := timelineSeg, timelineFile
+	r1, err := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-01T10:00:00.000+01:00", "47.1"), seg("2026-11-02T10:00:00.000+01:00", "47.2"),
+		`{"startTime":"2026-11-02T11:00:00.000+01:00","endTime":"2026-11-03T08:00:00.000+01:00","visit":{"hierarchyLevel":0,"topCandidate":{"semanticType":"WORK","placeLocation":{"latLng":"47.3°, 7.5°"}}}}`))
+	if err != nil || r1.Import.Points != 2 || r1.Import.Stays != 1 || r1.Gap {
+		t.Fatalf("first import %+v %v", r1, err)
+	}
+	// Append only: older entries are skipped; the newest stay start is the mark.
+	r2, err := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-02T10:00:00.000+01:00", "47.2"), seg("2026-11-02T10:30:00.000+01:00", "47.9"), seg("2026-11-04T10:00:00.000+01:00", "47.4")))
+	if err != nil || r2.Import.Points != 1 || r2.Import.Skipped != 2 || r2.Gap {
+		t.Fatalf("second import %+v %v", r2, err)
+	}
+	r3, err = svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-10T10:00:00.000+01:00", "47.5")))
+	if err != nil || !r3.Gap || r3.Import.Points != 1 {
+		t.Fatalf("gap %+v %v", r3, err)
+	}
+	r4, err := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-10T10:00:00.000+01:00", "47.5")))
+	if err != nil || r4.Import.ID != "" || r4.Import.Skipped != 1 {
+		t.Fatalf("nothing new %+v %v", r4, err)
+	}
+	// A bad entry at the end: the points written before it are rolled back.
+	if _, err := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-11T10:00:00.000+01:00", "47.6"), seg("2026-11-12T10:00:00.000+01:00", "95.0"))); err == nil {
+		t.Fatal("bad entry accepted")
+	}
+	return r1, r3
+}
+
+// checkHistory: days, stays and points of the owner only; undoing an import
+// lets the same file add it again.
+func checkHistory(t *testing.T, s *store.Store, svc *places.Service, anna account.Account, r1, r3 places.ImportResult) {
+	t.Helper()
+	ctx := context.Background()
+	seg, file := timelineSeg, timelineFile
+	p := s.Places()
+	if days, _ := p.Days(ctx, "anna"); strings.Join(days, " ") != "2026-11-01 2026-11-02 2026-11-04 2026-11-10" {
+		t.Errorf("days %v", days)
+	}
+	if st, _ := p.StaysOn(ctx, "anna", "2026-11-03"); len(st) != 1 || st[0].Label() != "Arbeit" {
+		t.Errorf("stay over midnight %+v", st)
+	}
+	if pts, _ := p.PointsBetween(ctx, "anna", "2026-11-01", "2026-11-02"); len(pts) != 2 || *pts[0].Offset != 60 {
+		t.Errorf("between %+v", pts)
+	}
+	if days, _ := p.Days(ctx, "ben"); len(days) != 0 {
+		t.Error("other owner sees history")
+	}
+	// Undo the third import: the mark falls back, so the same file adds it again.
+	if err := p.DeleteImport(ctx, "anna", r3.Import.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r5, _ := svc.ImportTimeline(ctx, anna, "Timeline.json", file(seg("2026-11-10T10:00:00.000+01:00", "47.5"))); r5.Import.Points != 1 {
+		t.Errorf("after undo %+v", r5)
+	}
+	if err := p.DeleteImport(ctx, "ben", r1.Import.ID); !errors.Is(err, places.ErrNotFound) {
+		t.Errorf("other owner deleted import: %v", err)
 	}
 }

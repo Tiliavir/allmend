@@ -9,6 +9,7 @@ import (
 	"github.com/tiliavir/allmend/internal/account"
 	"github.com/tiliavir/allmend/internal/ausgaben"
 	"github.com/tiliavir/allmend/internal/finanzen"
+	"github.com/tiliavir/allmend/internal/store"
 	"github.com/tiliavir/allmend/internal/velo"
 )
 
@@ -28,6 +29,16 @@ func TestEditsStayOnTheirParent(t *testing.T) {
 	if err := s.Accounts().Insert(ctx, anna); err != nil {
 		t.Fatal(err)
 	}
+	editsStayFinanzen(t, s, anna, now)
+	editsStayVelo(t, s, anna, now)
+	recurringKeepsItsDay(t)
+}
+
+// editsStayFinanzen: an edit keeps the archive state, a transaction or
+// dividend stays on its security; a new year takes the last currency.
+func editsStayFinanzen(t *testing.T, s *store.Store, anna account.Account, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
 	fin := &finanzen.Service{Repo: s.Finanzen(), Market: s.Finanzen(), Base: "EUR", Now: func() time.Time { return now }}
 	sec := func(name string) finanzen.Security {
 		x, err := fin.SaveSecurity(ctx, anna, finanzen.Security{Name: name, Kind: finanzen.ETF, Currency: "EUR"})
@@ -73,7 +84,12 @@ func TestEditsStayOnTheirParent(t *testing.T) {
 	if y, _ := fin.DraftYear(ctx, anna, 2025); y.Currency != "CHF" {
 		t.Errorf("draft year currency: %s", y.Currency)
 	}
+}
 
+// editsStayVelo: a repair stays on its bike.
+func editsStayVelo(t *testing.T, s *store.Store, anna account.Account, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
 	vs := &velo.Service{Repo: s.Velo(), Now: func() time.Time { return now }, Loc: time.UTC}
 	bike := func(name string) velo.Bike {
 		x, err := vs.SaveBike(ctx, anna, velo.Bike{Name: name})
@@ -91,7 +107,12 @@ func TestEditsStayOnTheirParent(t *testing.T) {
 	if rep, err = vs.SaveRepair(ctx, anna, rep); err != nil || rep.BikeID != b1.ID {
 		t.Errorf("repair moved: %+v %v", rep, err)
 	}
+}
 
+// recurringKeepsItsDay: an unchanged next date keeps day 31; a new one sets the day.
+func recurringKeepsItsDay(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
 	_, ag, acc := ausgabenSetup(t)
 	g, err := ag.CreateGroup(ctx, acc["anna"], "Fix", []string{"ben"})
 	if err != nil {
@@ -143,17 +164,25 @@ func TestAdminOnlyAndPeople(t *testing.T) {
 		t.Errorf("active: %+v %v", a, err)
 	}
 
-	// Candidates: active, with access, not yet a member, not oneself.
+	checkCandidates(t, ag, acc)
+}
+
+func idsOf(as []account.Account) (out []string) {
+	for _, a := range as {
+		out = append(out, a.ID)
+	}
+	return out
+}
+
+// checkCandidates: candidates are active, with access, not yet a member, not oneself.
+func checkCandidates(t *testing.T, ag *ausgaben.Service, acc map[string]account.Account) {
+	t.Helper()
+	ctx := context.Background()
 	g, err := ag.CreateGroup(ctx, acc["anna"], "Haushalt", []string{"ben"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := func(as []account.Account) (out []string) {
-		for _, a := range as {
-			out = append(out, a.ID)
-		}
-		return out
-	}
+	ids := idsOf
 	if cs, err := ag.Candidates(ctx, acc["anna"], ausgaben.Group{}); err != nil || len(cs) != 1 || cs[0].ID != "ben" {
 		t.Errorf("new group candidates: %v %v", ids(cs), err) // kim disabled, zoe without access
 	}
