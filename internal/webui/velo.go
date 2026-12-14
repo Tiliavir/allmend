@@ -98,7 +98,7 @@ func (s *Server) veloOverview(w http.ResponseWriter, r *http.Request, a account.
 		}
 		year = n
 	}
-	bikes, err := s.Velo.Repo.Bikes(ctx, a.ID)
+	bikes, err := s.Velo.Bikes(ctx, a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -174,12 +174,12 @@ func (s *Server) veloTours(w http.ResponseWriter, r *http.Request, a account.Acc
 			return
 		}
 	}
-	all, err := s.Velo.Repo.Tours(ctx, a.ID)
+	all, err := s.Velo.Tours(ctx, a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	bikes, err := s.Velo.Repo.Bikes(ctx, a.ID)
+	bikes, err := s.Velo.Bikes(ctx, a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -200,7 +200,7 @@ func (s *Server) veloTours(w http.ResponseWriter, r *http.Request, a account.Acc
 }
 
 func (s *Server) tourForm(w http.ResponseWriter, r *http.Request, a account.Account, status int, t velo.Tour, errMsg string) {
-	bikes, err := s.Velo.Repo.Bikes(r.Context(), a.ID)
+	bikes, err := s.Velo.Bikes(r.Context(), a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -215,7 +215,7 @@ func (s *Server) tourForm(w http.ResponseWriter, r *http.Request, a account.Acco
 func (s *Server) veloTourNew(w http.ResponseWriter, r *http.Request, a account.Account) {
 	t := velo.Tour{Date: s.Velo.Today().Format(time.DateOnly)}
 	// Default to the bike of the latest tour.
-	if ts, err := s.Velo.Repo.Tours(r.Context(), a.ID); err == nil && len(ts) > 0 {
+	if ts, err := s.Velo.Tours(r.Context(), a); err == nil && len(ts) > 0 {
 		t.BikeID = ts[0].BikeID
 	} else if err != nil {
 		s.fail(w, r, err)
@@ -225,7 +225,7 @@ func (s *Server) veloTourNew(w http.ResponseWriter, r *http.Request, a account.A
 }
 
 func (s *Server) veloTourEdit(w http.ResponseWriter, r *http.Request, a account.Account) {
-	t, err := s.Velo.Repo.Tour(r.Context(), a.ID, r.PathValue("id"))
+	t, err := s.Velo.Tour(r.Context(), a, r.PathValue("id"))
 	if err != nil {
 		s.veloErr(w, r, err)
 		return
@@ -270,7 +270,7 @@ func (s *Server) veloTourDelete(w http.ResponseWriter, r *http.Request, a accoun
 		s.status(w, r, http.StatusBadRequest)
 		return
 	}
-	if err := s.Velo.Repo.DeleteTour(r.Context(), a.ID, r.PathValue("id")); err != nil {
+	if err := s.Velo.DeleteTour(r.Context(), a, r.PathValue("id")); err != nil {
 		s.veloErr(w, r, err)
 		return
 	}
@@ -297,12 +297,12 @@ type bikesData struct {
 }
 
 func (s *Server) veloBikes(w http.ResponseWriter, r *http.Request, a account.Account) {
-	bikes, err := s.Velo.Repo.Bikes(r.Context(), a.ID)
+	bikes, err := s.Velo.Bikes(r.Context(), a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	ts, err := s.Velo.Repo.Tours(r.Context(), a.ID)
+	ts, err := s.Velo.Tours(r.Context(), a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -322,17 +322,17 @@ func (s *Server) veloBikes(w http.ResponseWriter, r *http.Request, a account.Acc
 
 func (s *Server) veloBike(w http.ResponseWriter, r *http.Request, a account.Account) {
 	ctx := r.Context()
-	b, err := s.Velo.Repo.Bike(ctx, a.ID, r.PathValue("id"))
+	b, err := s.Velo.Bike(ctx, a, r.PathValue("id"))
 	if err != nil {
 		s.veloErr(w, r, err)
 		return
 	}
-	ts, err := s.Velo.Repo.Tours(ctx, a.ID)
+	ts, err := s.Velo.Tours(ctx, a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	reps, err := s.Velo.Repo.Repairs(ctx, a.ID, b.ID)
+	reps, err := s.Velo.Repairs(ctx, a, b.ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -362,7 +362,7 @@ func (s *Server) veloBikeNew(w http.ResponseWriter, r *http.Request, _ account.A
 }
 
 func (s *Server) veloBikeEdit(w http.ResponseWriter, r *http.Request, a account.Account) {
-	b, err := s.Velo.Repo.Bike(r.Context(), a.ID, r.PathValue("id"))
+	b, err := s.Velo.Bike(r.Context(), a, r.PathValue("id"))
 	if err != nil {
 		s.veloErr(w, r, err)
 		return
@@ -406,7 +406,7 @@ func (s *Server) veloBikeDelete(w http.ResponseWriter, r *http.Request, a accoun
 		return
 	}
 	id := r.PathValue("id")
-	err := s.Velo.Repo.DeleteBike(r.Context(), a.ID, id)
+	err := s.Velo.DeleteBike(r.Context(), a, id)
 	if errors.Is(err, velo.ErrInUse) {
 		s.redirect(w, r, "/velo/velos/"+id, "Velos mit Touren oder Reparaturen lassen sich nicht löschen.")
 		return
@@ -421,7 +421,7 @@ func (s *Server) veloBikeDelete(w http.ResponseWriter, r *http.Request, a accoun
 // ── repairs ───────────────────────────────────────────
 
 func (s *Server) repairForm(w http.ResponseWriter, r *http.Request, a account.Account, status int, x velo.Repair, errMsg string) {
-	b, err := s.Velo.Repo.Bike(r.Context(), a.ID, x.BikeID)
+	b, err := s.Velo.Bike(r.Context(), a, x.BikeID)
 	if err != nil {
 		s.veloErr(w, r, err)
 		return
@@ -434,7 +434,7 @@ func (s *Server) veloRepairNew(w http.ResponseWriter, r *http.Request, a account
 }
 
 func (s *Server) veloRepairEdit(w http.ResponseWriter, r *http.Request, a account.Account) {
-	x, err := s.Velo.Repo.Repair(r.Context(), a.ID, r.PathValue("rid"))
+	x, err := s.Velo.Repair(r.Context(), a, r.PathValue("rid"))
 	if err != nil {
 		s.veloErr(w, r, err)
 		return
@@ -445,14 +445,6 @@ func (s *Server) veloRepairEdit(w http.ResponseWriter, r *http.Request, a accoun
 func (s *Server) veloRepairSave(w http.ResponseWriter, r *http.Request, a account.Account) {
 	x := velo.Repair{ID: r.PathValue("rid"), BikeID: r.PathValue("id"), Date: r.PostFormValue("date"), Title: strings.TrimSpace(r.PostFormValue("title")),
 		Comment: strings.TrimSpace(r.PostFormValue("comment"))}
-	if x.ID != "" {
-		old, err := s.Velo.Repo.Repair(r.Context(), a.ID, x.ID)
-		if err != nil {
-			s.veloErr(w, r, err)
-			return
-		}
-		x.BikeID = old.BikeID
-	}
 	x.Version, _ = strconv.Atoi(r.PostFormValue("version"))
 	var bad []string
 	var err error
@@ -473,9 +465,9 @@ func (s *Server) veloRepairSave(w http.ResponseWriter, r *http.Request, a accoun
 	saved, err := s.Velo.SaveRepair(r.Context(), a, x)
 	switch {
 	case problems(err) != "":
-		s.repairForm(w, r, a, http.StatusUnprocessableEntity, x, problems(err))
+		s.repairForm(w, r, a, http.StatusUnprocessableEntity, saved, problems(err)) // saved: on its stored bike
 	case errors.Is(err, velo.ErrConflict):
-		s.repairForm(w, r, a, http.StatusConflict, x, "Die Reparatur wurde inzwischen anderswo geändert. Lade die Seite neu.")
+		s.repairForm(w, r, a, http.StatusConflict, saved, "Die Reparatur wurde inzwischen anderswo geändert. Lade die Seite neu.")
 	case err != nil:
 		s.veloErr(w, r, err)
 	default:
@@ -488,12 +480,12 @@ func (s *Server) veloRepairDelete(w http.ResponseWriter, r *http.Request, a acco
 		s.status(w, r, http.StatusBadRequest)
 		return
 	}
-	x, err := s.Velo.Repo.Repair(r.Context(), a.ID, r.PathValue("rid"))
+	x, err := s.Velo.Repair(r.Context(), a, r.PathValue("rid"))
 	if err != nil {
 		s.veloErr(w, r, err)
 		return
 	}
-	if err := s.Velo.Repo.DeleteRepair(r.Context(), a.ID, x.ID); err != nil {
+	if err := s.Velo.DeleteRepair(r.Context(), a, x.ID); err != nil {
 		s.veloErr(w, r, err)
 		return
 	}
@@ -521,7 +513,7 @@ func (s *Server) veloComment(w http.ResponseWriter, r *http.Request, a account.A
 		s.status(w, r, http.StatusNotFound)
 		return
 	}
-	c, err := s.Velo.Repo.Comment(r.Context(), a.ID, y)
+	c, err := s.Velo.Comment(r.Context(), a, y)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -554,7 +546,7 @@ func (s *Server) veloGoal(w http.ResponseWriter, r *http.Request, a account.Acco
 		s.status(w, r, http.StatusNotFound)
 		return
 	}
-	km, err := s.Velo.Repo.Goal(r.Context(), a.ID, y, m)
+	km, err := s.Velo.Goal(r.Context(), a, y, m)
 	if err != nil {
 		s.fail(w, r, err)
 		return

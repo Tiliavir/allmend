@@ -227,3 +227,45 @@ func (s *Service) Heat(ctx context.Context, a account.Account, zoom int, b Box) 
 	}
 	return s.Repo.Heat(ctx, a.ID, CellDeg(zoom), b)
 }
+
+// ── own data: Verlauf and Karte are the owner's only ──
+
+// DeleteTrip removes one of a's trips with its track and the places of no other trip.
+func (s *Service) DeleteTrip(ctx context.Context, a account.Account, id string) error {
+	return s.Repo.DeleteTrip(ctx, a.ID, id)
+}
+
+// Days lists the days of a's Verlauf with points or stays, ascending.
+func (s *Service) Days(ctx context.Context, a account.Account) ([]string, error) {
+	return s.Repo.Days(ctx, a.ID)
+}
+
+// Day loads the points and stays of one day of a's Verlauf.
+func (s *Service) Day(ctx context.Context, a account.Account, day string) ([]Point, []Stay, error) {
+	pts, err := s.Repo.PointsOn(ctx, a.ID, day)
+	if err != nil {
+		return nil, nil, err
+	}
+	stays, err := s.Repo.StaysOn(ctx, a.ID, day)
+	return pts, stays, err
+}
+
+// PointsBetween loads a's Verlauf from fromDay to toDay (inclusive).
+func (s *Service) PointsBetween(ctx context.Context, a account.Account, fromDay, toDay string) ([]Point, error) {
+	return s.Repo.PointsBetween(ctx, a.ID, fromDay, toDay)
+}
+
+// Imports lists a's imports, newest first.
+func (s *Service) Imports(ctx context.Context, a account.Account) ([]Import, error) {
+	return s.Repo.Imports(ctx, a.ID)
+}
+
+// DeleteImport undoes one of a's imports with its points and stays.
+func (s *Service) DeleteImport(ctx context.Context, a account.Account, id string) error {
+	return s.Repo.DeleteImport(ctx, a.ID, id)
+}
+
+// Bounds is the box around everything a's Karte shows; ok false if empty.
+func (s *Service) Bounds(ctx context.Context, a account.Account) (Box, bool, error) {
+	return s.Repo.Bounds(ctx, a.ID)
+}

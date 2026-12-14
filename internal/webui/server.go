@@ -136,13 +136,13 @@ func (s *Server) loadAccount(next http.Handler) http.Handler {
 			return
 		}
 		if id != "" {
-			a, err := s.Accounts.Repo.Get(r.Context(), id)
+			a, err := s.Accounts.Active(r.Context(), id)
 			switch {
 			case errors.Is(err, account.ErrNotFound):
 			case err != nil:
 				s.fail(w, r, err)
 				return
-			case a.Status == account.Active:
+			default:
 				r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, &a))
 			}
 		}

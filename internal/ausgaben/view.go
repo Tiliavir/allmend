@@ -290,3 +290,56 @@ func currencies(es []Entry) []string {
 	slices.Sort(out)
 	return out
 }
+
+// ── single records and people ─────────────────────────
+
+// Group loads one of a's groups.
+func (s *Service) Group(ctx context.Context, a account.Account, groupID string) (Group, error) {
+	return s.Repo.Group(ctx, a.ID, groupID)
+}
+
+// Entry loads an entry of a's group that is not deleted.
+func (s *Service) Entry(ctx context.Context, a account.Account, groupID, entryID string) (Entry, error) {
+	return s.Repo.Entry(ctx, a.ID, groupID, entryID)
+}
+
+// Recurring loads a running recurring expense of a's group.
+func (s *Service) Recurring(ctx context.Context, a account.Account, groupID, id string) (Recurring, error) {
+	return s.Repo.Recurring(ctx, a.ID, groupID, id)
+}
+
+// Currencies lists the currencies used in a's group so far, sorted.
+func (s *Service) Currencies(ctx context.Context, a account.Account, groupID string) ([]string, error) {
+	es, err := s.Repo.Entries(ctx, a.ID, groupID)
+	return currencies(es), err
+}
+
+// Members loads the members of g, a's group, in its order; disabled
+// accounts stay members.
+func (s *Service) Members(ctx context.Context, a account.Account, g Group) ([]account.Account, error) {
+	if !g.IsMember(a.ID) {
+		return nil, ErrNotFound
+	}
+	out := make([]account.Account, 0, len(g.Members))
+	for _, id := range g.Members {
+		m, err := s.Accounts.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// Candidates lists who a may add to g: active accounts with access to
+// Ausgaben that are not members yet. For a new group (zero g), everyone
+// but a.
+func (s *Service) Candidates(ctx context.Context, a account.Account, g Group) ([]account.Account, error) {
+	all, err := s.Accounts.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(c account.Account) bool {
+		return c.ID == a.ID || g.IsMember(c.ID) || c.Status != account.Active || !c.Can(account.Ausgaben)
+	}), nil
+}

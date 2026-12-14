@@ -143,3 +143,8 @@ func ParseFleet(starts, dirs []string, n int) ([]Ship, error) {
 	}
 	return ships, nil
 }
+
+// Games lists a's games.
+func (s *Service) Games(ctx context.Context, a account.Account) ([]Game, error) {
+	return s.Repo.Games(ctx, a.ID)
+}

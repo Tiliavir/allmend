@@ -71,15 +71,15 @@ type agPerson struct {
 
 // agPeople names the members of g (disabled accounts keep their name).
 func (s *Server) agPeople(r *http.Request, a account.Account, g ausgaben.Group) ([]agPerson, map[string]string, error) {
-	out := make([]agPerson, 0, len(g.Members))
+	ms, err := s.Ausgaben.Members(r.Context(), a, g)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]agPerson, 0, len(ms))
 	names := map[string]string{}
-	for _, id := range g.Members {
-		o, err := s.Accounts.Repo.Get(r.Context(), id)
-		if err != nil {
-			return nil, nil, err
-		}
-		out = append(out, agPerson{ID: id, Name: o.DisplayName(), Me: id == a.ID})
-		names[id] = o.DisplayName()
+	for _, o := range ms {
+		out = append(out, agPerson{ID: o.ID, Name: o.DisplayName(), Me: o.ID == a.ID})
+		names[o.ID] = o.DisplayName()
 	}
 	return out, names, nil
 }
@@ -121,15 +121,13 @@ func (s *Server) agListPage(w http.ResponseWriter, r *http.Request, a account.Ac
 		}
 		d.Groups = append(d.Groups, agGroupItem{g.Group, strings.Join(names, ", "), g.News})
 	}
-	all, err := s.Accounts.Repo.List(r.Context())
+	cs, err := s.Ausgaben.Candidates(r.Context(), a, ausgaben.Group{})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	for _, c := range all {
-		if c.ID != a.ID && c.Status == account.Active && c.Can(account.Ausgaben) {
-			d.Candidates = append(d.Candidates, agPerson{ID: c.ID, Name: c.DisplayName()})
-		}
+	for _, c := range cs {
+		d.Candidates = append(d.Candidates, agPerson{ID: c.ID, Name: c.DisplayName()})
 	}
 	s.agPage(w, r, status, "list", "Ausgaben", errMsg, d)
 }
@@ -168,19 +166,17 @@ func (s *Server) agEditGroup(w http.ResponseWriter, r *http.Request, a account.A
 	if !ok {
 		return
 	}
-	s.agGroupFormPage(w, r, http.StatusOK, agGroupForm{Group: g, People: people, Name: g.Name, Chosen: map[string]bool{}}, "")
+	s.agGroupFormPage(w, r, a, http.StatusOK, agGroupForm{Group: g, People: people, Name: g.Name, Chosen: map[string]bool{}}, "")
 }
 
-func (s *Server) agGroupFormPage(w http.ResponseWriter, r *http.Request, status int, f agGroupForm, errMsg string) {
-	all, err := s.Accounts.Repo.List(r.Context())
+func (s *Server) agGroupFormPage(w http.ResponseWriter, r *http.Request, a account.Account, status int, f agGroupForm, errMsg string) {
+	cs, err := s.Ausgaben.Candidates(r.Context(), a, f.Group)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	for _, c := range all {
-		if !f.Group.IsMember(c.ID) && c.Status == account.Active && c.Can(account.Ausgaben) {
-			f.Candidates = append(f.Candidates, agPerson{ID: c.ID, Name: c.DisplayName()})
-		}
+	for _, c := range cs {
+		f.Candidates = append(f.Candidates, agPerson{ID: c.ID, Name: c.DisplayName()})
 	}
 	s.agPage(w, r, status, "group_form", "Gruppe bearbeiten", errMsg, f)
 }
@@ -198,7 +194,7 @@ func (s *Server) agSaveGroup(w http.ResponseWriter, r *http.Request, a account.A
 		for _, m := range add {
 			chosen[m] = true
 		}
-		s.agGroupFormPage(w, r, http.StatusUnprocessableEntity, agGroupForm{Group: g, People: people, Name: name, Chosen: chosen}, msg)
+		s.agGroupFormPage(w, r, a, http.StatusUnprocessableEntity, agGroupForm{Group: g, People: people, Name: name, Chosen: chosen}, msg)
 		return
 	}
 	if err != nil {
@@ -430,7 +426,7 @@ type agEntryForm struct {
 }
 
 func (s *Server) agLoad(w http.ResponseWriter, r *http.Request, a account.Account) (ausgaben.Group, []agPerson, bool) {
-	g, err := s.Ausgaben.Repo.Group(r.Context(), a.ID, r.PathValue("g"))
+	g, err := s.Ausgaben.Group(r.Context(), a, r.PathValue("g"))
 	if err != nil {
 		s.agErr(w, r, err)
 		return g, nil, false
@@ -445,17 +441,11 @@ func (s *Server) agLoad(w http.ResponseWriter, r *http.Request, a account.Accoun
 
 // agCurrencyList lists the base currency and those used in g so far.
 func (s *Server) agCurrencyList(r *http.Request, a account.Account, g ausgaben.Group) ([]string, error) {
-	es, err := s.Ausgaben.Repo.Entries(r.Context(), a.ID, g.ID)
+	used, err := s.Ausgaben.Currencies(r.Context(), a, g.ID)
 	if err != nil {
 		return nil, err
 	}
-	curs := []string{s.BaseCurrency}
-	for _, e := range es {
-		if !slices.Contains(curs, e.Currency) {
-			curs = append(curs, e.Currency)
-		}
-	}
-	return curs, nil
+	return append([]string{s.BaseCurrency}, slices.DeleteFunc(used, func(c string) bool { return c == s.BaseCurrency })...), nil
 }
 
 func (s *Server) agEntryPage(w http.ResponseWriter, r *http.Request, a account.Account, status int, f agEntryForm, errMsg string) {
@@ -545,7 +535,7 @@ func (s *Server) agEdit(w http.ResponseWriter, r *http.Request, a account.Accoun
 		})
 		return
 	}
-	e, err := s.Ausgaben.Repo.Entry(r.Context(), a.ID, g.ID, r.PathValue("e"))
+	e, err := s.Ausgaben.Entry(r.Context(), a, g.ID, r.PathValue("e"))
 	if err != nil {
 		s.agErr(w, r, err)
 		return
@@ -726,7 +716,7 @@ func (s *Server) agRecEdit(w http.ResponseWriter, r *http.Request, a account.Acc
 	if !ok {
 		return
 	}
-	x, err := s.Ausgaben.Repo.Recurring(r.Context(), a.ID, g.ID, r.PathValue("r"))
+	x, err := s.Ausgaben.Recurring(r.Context(), a, g.ID, r.PathValue("r"))
 	if err != nil {
 		s.agErr(w, r, err)
 		return
@@ -755,15 +745,6 @@ func (s *Server) agRecSave(w http.ResponseWriter, r *http.Request, a account.Acc
 			return
 		}
 		x.Version = v
-		// An unchanged next date keeps the day (31 stays 31 after a short month).
-		old, err := s.Ausgaben.Repo.Recurring(r.Context(), a.ID, g.ID, x.ID)
-		if err != nil {
-			s.agErr(w, r, err)
-			return
-		}
-		if old.Next == x.Next {
-			x.Day = old.Day
-		}
 	}
 	f := agRecForm{Group: g, People: people, Amount: r.PostFormValue("amount")}
 	amount, err := parseMoney(f.Amount)
@@ -818,7 +799,7 @@ func (s *Server) agRecDelete(w http.ResponseWriter, r *http.Request, a account.A
 
 func (s *Server) agImport(w http.ResponseWriter, r *http.Request, a account.Account) {
 	gid := r.PathValue("g")
-	g, err := s.Ausgaben.Repo.Group(r.Context(), a.ID, gid)
+	g, err := s.Ausgaben.Group(r.Context(), a, gid)
 	if err != nil {
 		s.agErr(w, r, err)
 		return

@@ -12,8 +12,11 @@ docs and issues; a new term or a conflict goes there in the same change.
   one migration transaction after the automatic backup. Test the step with
   `allmend migrate --dry-run` against a copy of real data before release.
 - **No data leak.** Owned rows carry `owner_id`; repositories filter by the
-  acting account in SQL. Access per module is checked by `Server.Module`.
-  No PII in logs (account ids only, never e-mail or names).
+  acting account in SQL. Access per module is checked by `Server.Module`;
+  the data scope (`account.Modules`, `account.Readable`) by the services.
+  `internal/webui` uses services only, never their `Repo` (ADR
+  services-only, `internal/archtest`). No PII in logs (account ids only,
+  never e-mail or names).
 - **HTML and CSS first.** Plain forms with POST/redirect/GET. No inline
   styles or scripts (CSP). JS only where HTML cannot do it, as small native
   ES modules served from `ui/static`. UI text is German.
@@ -63,8 +66,10 @@ npx biome check --write         # format + lint JS/TS (part of make lint)
 
 ## Adding a module
 
-1. `internal/<module>`: types, service, repository interface; scope rules
-   from ADR access-and-data-scope.
+1. `internal/<module>`: types, service, repository interface; its data
+   scope in `account.Modules`. Every service method with a context takes
+   the acting `account.Account` next; add the module to `ownedModules` in
+   `internal/archtest`.
 2. `internal/store/<module>.go` + tests against a real database.
 3. Migration step: the module's tables.
 4. Handlers in `internal/webui/<module>.go`, routes in `Server.Handler`

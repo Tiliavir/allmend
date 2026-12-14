@@ -93,7 +93,7 @@ func (s *Server) schiffeList(w http.ResponseWriter, r *http.Request, a account.A
 }
 
 func (s *Server) renderSchiffeList(w http.ResponseWriter, r *http.Request, a account.Account, status int, errMsg string) {
-	games, err := s.Schiffe.Repo.Games(r.Context(), a.ID)
+	games, err := s.Schiffe.Games(r.Context(), a)
 	if err != nil {
 		s.fail(w, r, err)
 		return

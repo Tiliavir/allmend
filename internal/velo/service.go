@@ -141,6 +141,14 @@ func (s *Service) SaveTour(ctx context.Context, a account.Account, t Tour) (Tour
 
 // SaveRepair creates (ID empty) or updates a repair on one of a's bikes.
 func (s *Service) SaveRepair(ctx context.Context, a account.Account, r Repair) (Repair, error) {
+	var old Repair
+	if r.ID != "" { // a repair stays on its bike
+		var err error
+		if old, err = s.Repo.Repair(ctx, a.ID, r.ID); err != nil {
+			return r, err
+		}
+		r.BikeID = old.BikeID
+	}
 	if err := CheckRepair(r); err != nil {
 		return r, err
 	}
@@ -151,10 +159,6 @@ func (s *Service) SaveRepair(ctx context.Context, a account.Account, r Repair) (
 	if r.ID == "" {
 		r.ID, r.Version, r.CreatedAt = id.New(), 1, r.UpdatedAt
 		return r, s.Repo.InsertRepair(ctx, r)
-	}
-	old, err := s.Repo.Repair(ctx, a.ID, r.ID)
-	if err != nil {
-		return r, err
 	}
 	want := r.Version
 	r.CreatedAt, r.Version = old.CreatedAt, want+1
@@ -177,4 +181,61 @@ func (s *Service) SetGoal(ctx context.Context, a account.Account, year, month in
 		return (&Problems{"Ziel ungültig"}).Err()
 	}
 	return s.Repo.SetGoal(ctx, a.ID, year, month, km, s.now())
+}
+
+// ── reads and deletes of a's own data (data scope "privat") ──
+
+// Bikes lists a's bikes by name.
+func (s *Service) Bikes(ctx context.Context, a account.Account) ([]Bike, error) {
+	return s.Repo.Bikes(ctx, a.ID)
+}
+
+// Bike loads one of a's bikes.
+func (s *Service) Bike(ctx context.Context, a account.Account, id string) (Bike, error) {
+	return s.Repo.Bike(ctx, a.ID, id)
+}
+
+// DeleteBike removes one of a's bikes; ErrInUse while tours or repairs refer to it.
+func (s *Service) DeleteBike(ctx context.Context, a account.Account, id string) error {
+	return s.Repo.DeleteBike(ctx, a.ID, id)
+}
+
+// Tours lists a's tours, newest first.
+func (s *Service) Tours(ctx context.Context, a account.Account) ([]Tour, error) {
+	return s.Repo.Tours(ctx, a.ID)
+}
+
+// Tour loads one of a's tours.
+func (s *Service) Tour(ctx context.Context, a account.Account, id string) (Tour, error) {
+	return s.Repo.Tour(ctx, a.ID, id)
+}
+
+// DeleteTour removes one of a's tours.
+func (s *Service) DeleteTour(ctx context.Context, a account.Account, id string) error {
+	return s.Repo.DeleteTour(ctx, a.ID, id)
+}
+
+// Repairs lists the repairs of one of a's bikes, newest first.
+func (s *Service) Repairs(ctx context.Context, a account.Account, bikeID string) ([]Repair, error) {
+	return s.Repo.Repairs(ctx, a.ID, bikeID)
+}
+
+// Repair loads one of a's repairs.
+func (s *Service) Repair(ctx context.Context, a account.Account, id string) (Repair, error) {
+	return s.Repo.Repair(ctx, a.ID, id)
+}
+
+// DeleteRepair removes one of a's repairs.
+func (s *Service) DeleteRepair(ctx context.Context, a account.Account, id string) error {
+	return s.Repo.DeleteRepair(ctx, a.ID, id)
+}
+
+// Comment is a's comment for year; "" if none.
+func (s *Service) Comment(ctx context.Context, a account.Account, year int) (string, error) {
+	return s.Repo.Comment(ctx, a.ID, year)
+}
+
+// Goal is a's goal in km for a month; 0 if none.
+func (s *Service) Goal(ctx context.Context, a account.Account, year, month int) (float64, error) {
+	return s.Repo.Goal(ctx, a.ID, year, month)
 }

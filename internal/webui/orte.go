@@ -190,7 +190,7 @@ func (s *Server) orteTrip(w http.ResponseWriter, r *http.Request, a account.Acco
 	d.Map = mapData(ps, trackPath(track))
 	// Only the owner sees their own history, and only for a full range.
 	if d.Own && !l.MissingRange() && r.URL.Query().Get("verlauf") == "1" {
-		pts, err := s.Places.Repo.PointsBetween(r.Context(), a.ID, l.DateFrom, l.DateTo)
+		pts, err := s.Places.PointsBetween(r.Context(), a, l.DateFrom, l.DateTo)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -201,7 +201,7 @@ func (s *Server) orteTrip(w http.ResponseWriter, r *http.Request, a account.Acco
 }
 
 func (s *Server) orteTripEdit(w http.ResponseWriter, r *http.Request, a account.Account) {
-	l, _, err := s.Places.Repo.List(r.Context(), a.ID, r.PathValue("id"))
+	l, _, _, err := s.Places.Trip(r.Context(), a, a.ID, r.PathValue("id"))
 	if err != nil {
 		s.orteErr(w, r, err)
 		return
@@ -229,7 +229,7 @@ func (s *Server) orteTripDelete(w http.ResponseWriter, r *http.Request, a accoun
 		s.status(w, r, http.StatusBadRequest)
 		return
 	}
-	if err := s.Places.Repo.DeleteTrip(r.Context(), a.ID, r.PathValue("id")); err != nil {
+	if err := s.Places.DeleteTrip(r.Context(), a, r.PathValue("id")); err != nil {
 		s.orteErr(w, r, err)
 		return
 	}
@@ -272,12 +272,12 @@ func pointPath(pts []places.Point) [][2]float64 {
 func (s *Server) orteDay(w http.ResponseWriter, r *http.Request, a account.Account) {
 	d := orteData{Tab: "history", Own: true, PersonID: a.ID}
 	ctx := r.Context()
-	days, err := s.Places.Repo.Days(ctx, a.ID)
+	days, err := s.Places.Days(ctx, a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	imps, err := s.Places.Repo.Imports(ctx, a.ID)
+	imps, err := s.Places.Imports(ctx, a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -305,12 +305,7 @@ func (s *Server) orteDay(w http.ResponseWriter, r *http.Request, a account.Accou
 	if i < len(days)-1 {
 		d.Next = days[i+1]
 	}
-	pts, err := s.Places.Repo.PointsOn(ctx, a.ID, d.Day)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	stays, err := s.Places.Repo.StaysOn(ctx, a.ID, d.Day)
+	pts, stays, err := s.Places.Day(ctx, a, d.Day)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -383,7 +378,7 @@ func importMessage(res places.ImportResult, loc *time.Location) string {
 }
 
 func (s *Server) orteImports(w http.ResponseWriter, r *http.Request, a account.Account) {
-	imps, err := s.Places.Repo.Imports(r.Context(), a.ID)
+	imps, err := s.Places.Imports(r.Context(), a)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -397,7 +392,7 @@ func (s *Server) orteImportDelete(w http.ResponseWriter, r *http.Request, a acco
 		s.status(w, r, http.StatusBadRequest)
 		return
 	}
-	if err := s.Places.Repo.DeleteImport(r.Context(), a.ID, r.PathValue("id")); err != nil {
+	if err := s.Places.DeleteImport(r.Context(), a, r.PathValue("id")); err != nil {
 		s.orteErr(w, r, err)
 		return
 	}
@@ -408,7 +403,7 @@ func (s *Server) orteImportDelete(w http.ResponseWriter, r *http.Request, a acco
 
 func (s *Server) orteHeat(w http.ResponseWriter, r *http.Request, a account.Account) {
 	d := orteData{Tab: "heat", Own: true, PersonID: a.ID}
-	b, ok, err := s.Places.Repo.Bounds(r.Context(), a.ID)
+	b, ok, err := s.Places.Bounds(r.Context(), a)
 	if err != nil {
 		s.fail(w, r, err)
 		return

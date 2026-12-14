@@ -236,12 +236,12 @@ func (s *Server) adminIndex(w http.ResponseWriter, r *http.Request, _ account.Ac
 	s.render(w, r, http.StatusOK, "admin/index", Page{Title: "Verwaltung"})
 }
 
-func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request, _ account.Account) {
-	s.renderAccounts(w, r, http.StatusOK, "")
+func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request, actor account.Account) {
+	s.renderAccounts(w, r, actor, http.StatusOK, "")
 }
 
-func (s *Server) renderAccounts(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
-	all, err := s.Accounts.Repo.List(r.Context())
+func (s *Server) renderAccounts(w http.ResponseWriter, r *http.Request, actor account.Account, status int, errMsg string) {
+	all, err := s.Accounts.List(r.Context(), actor)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -284,12 +284,12 @@ func accountError(err error) string {
 func (s *Server) adminInvite(w http.ResponseWriter, r *http.Request, actor account.Account) {
 	c := changesFromForm(r)
 	if len([]rune(c.Name)) > 60 {
-		s.renderAccounts(w, r, http.StatusUnprocessableEntity, "Der Name ist zu lang.")
+		s.renderAccounts(w, r, actor, http.StatusUnprocessableEntity, "Der Name ist zu lang.")
 		return
 	}
 	a, err := s.Accounts.Invite(r.Context(), actor, c)
 	if msg := accountError(err); msg != "" {
-		s.renderAccounts(w, r, http.StatusUnprocessableEntity, msg)
+		s.renderAccounts(w, r, actor, http.StatusUnprocessableEntity, msg)
 		return
 	}
 	if err != nil {
@@ -300,12 +300,12 @@ func (s *Server) adminInvite(w http.ResponseWriter, r *http.Request, actor accou
 	s.redirect(w, r, "/verwaltung/konten", a.Email+" ist eingeladen.")
 }
 
-func (s *Server) adminAccount(w http.ResponseWriter, r *http.Request, _ account.Account) {
-	s.renderAccount(w, r, http.StatusOK, r.PathValue("id"), "", "")
+func (s *Server) adminAccount(w http.ResponseWriter, r *http.Request, actor account.Account) {
+	s.renderAccount(w, r, actor, http.StatusOK, r.PathValue("id"), "", "")
 }
 
-func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, status int, id, errMsg, oneTime string) {
-	a, err := s.Accounts.Repo.Get(r.Context(), id)
+func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, actor account.Account, status int, id, errMsg, oneTime string) {
+	a, err := s.Accounts.Get(r.Context(), actor, id)
 	if errors.Is(err, account.ErrNotFound) {
 		s.status(w, r, http.StatusNotFound)
 		return
@@ -329,7 +329,7 @@ func (s *Server) adminAccountSave(w http.ResponseWriter, r *http.Request, actor 
 	id := r.PathValue("id")
 	c := changesFromForm(r)
 	if len([]rune(c.Name)) > 60 {
-		s.renderAccount(w, r, http.StatusUnprocessableEntity, id, "Der Name ist zu lang.", "")
+		s.renderAccount(w, r, actor, http.StatusUnprocessableEntity, id, "Der Name ist zu lang.", "")
 		return
 	}
 	a, err := s.Accounts.Update(r.Context(), actor, id, c)
@@ -338,7 +338,7 @@ func (s *Server) adminAccountSave(w http.ResponseWriter, r *http.Request, actor 
 		return
 	}
 	if msg := accountError(err); msg != "" {
-		s.renderAccount(w, r, http.StatusUnprocessableEntity, id, msg, "")
+		s.renderAccount(w, r, actor, http.StatusUnprocessableEntity, id, msg, "")
 		return
 	}
 	if err != nil {
@@ -357,7 +357,7 @@ func (s *Server) adminResetPassword(w http.ResponseWriter, r *http.Request, acto
 		return
 	}
 	if msg := accountError(err); msg != "" {
-		s.renderAccount(w, r, http.StatusUnprocessableEntity, id, msg, "")
+		s.renderAccount(w, r, actor, http.StatusUnprocessableEntity, id, msg, "")
 		return
 	}
 	if err != nil {
@@ -366,7 +366,7 @@ func (s *Server) adminResetPassword(w http.ResponseWriter, r *http.Request, acto
 	}
 	slog.Info("one-time password set", "account", id, "by", actor.ID)
 	w.Header().Set("Cache-Control", "no-store")
-	s.renderAccount(w, r, http.StatusOK, id, "", pw)
+	s.renderAccount(w, r, actor, http.StatusOK, id, "", pw)
 }
 
 func (s *Server) adminRemovePassword(w http.ResponseWriter, r *http.Request, actor account.Account) {
@@ -386,7 +386,7 @@ func (s *Server) adminRemovePassword(w http.ResponseWriter, r *http.Request, act
 func (s *Server) adminAccountDelete(w http.ResponseWriter, r *http.Request, actor account.Account) {
 	id := r.PathValue("id")
 	if r.PostFormValue("confirm") != "1" {
-		s.renderAccount(w, r, http.StatusUnprocessableEntity, id, "Bitte bestätige das Löschen.", "")
+		s.renderAccount(w, r, actor, http.StatusUnprocessableEntity, id, "Bitte bestätige das Löschen.", "")
 		return
 	}
 	err := s.Accounts.Delete(r.Context(), actor, id)
@@ -395,7 +395,7 @@ func (s *Server) adminAccountDelete(w http.ResponseWriter, r *http.Request, acto
 		return
 	}
 	if msg := accountError(err); msg != "" {
-		s.renderAccount(w, r, http.StatusUnprocessableEntity, id, msg, "")
+		s.renderAccount(w, r, actor, http.StatusUnprocessableEntity, id, msg, "")
 		return
 	}
 	if err != nil {
@@ -434,7 +434,7 @@ func (s *Server) adminLinks(w http.ResponseWriter, r *http.Request, _ account.Ac
 }
 
 func (s *Server) renderLinks(w http.ResponseWriter, r *http.Request, status int, draft links.Link, errMsg string) {
-	all, err := s.Links.Repo.List(r.Context())
+	all, err := s.Links.All(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -456,7 +456,7 @@ func (s *Server) adminLinkCreate(w http.ResponseWriter, r *http.Request, _ accou
 }
 
 func (s *Server) adminLink(w http.ResponseWriter, r *http.Request, _ account.Account) {
-	l, err := s.Links.Repo.Get(r.Context(), r.PathValue("id"))
+	l, err := s.Links.Get(r.Context(), r.PathValue("id"))
 	if errors.Is(err, links.ErrNotFound) {
 		s.status(w, r, http.StatusNotFound)
 		return

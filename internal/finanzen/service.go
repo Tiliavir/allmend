@@ -298,8 +298,8 @@ type Detail struct {
 	Missing         []string // missing exchange rates (dividends left out of sums)
 }
 
-// Security builds the detail page of one of a's securities.
-func (s *Service) Security(ctx context.Context, a account.Account, secID string) (Detail, error) {
+// Detail builds the detail page of one of a's securities.
+func (s *Service) Detail(ctx context.Context, a account.Account, secID string) (Detail, error) {
 	sec, err := s.Repo.Security(ctx, a.ID, secID)
 	if err != nil {
 		return Detail{}, err
@@ -653,8 +653,20 @@ func (s *Service) SaveAsset(ctx context.Context, a account.Account, as Asset) (A
 	return as, s.Repo.UpdateAsset(ctx, as, want)
 }
 
-// SaveSecurity creates (ID empty) or updates a security of a.
+// SaveSecurity creates (ID empty) or updates a security of a. An update
+// keeps whether it is archived (see SetArchived).
 func (s *Service) SaveSecurity(ctx context.Context, a account.Account, sec Security) (Security, error) {
+	if sec.ID != "" {
+		old, err := s.Repo.Security(ctx, a.ID, sec.ID)
+		if err != nil {
+			return sec, err
+		}
+		sec.Archived, sec.ArchivedAt = old.Archived, old.ArchivedAt
+	}
+	return s.saveSecurity(ctx, a, sec)
+}
+
+func (s *Service) saveSecurity(ctx context.Context, a account.Account, sec Security) (Security, error) {
 	if err := CheckSecurity(sec); err != nil {
 		return sec, err
 	}
@@ -682,13 +694,22 @@ func (s *Service) SetArchived(ctx context.Context, a account.Account, secID stri
 	if archived {
 		sec.ArchivedAt = today
 	}
-	_, err = s.SaveSecurity(ctx, a, sec)
+	_, err = s.saveSecurity(ctx, a, sec)
 	return err
 }
 
-// SaveTransaction creates or updates a transaction on one of a's securities.
-// A sell may never exceed the holding at its date, also after edits.
+// SaveTransaction creates or updates a transaction on one of a's securities;
+// an edit stays on its security. A sell may never exceed the holding at its
+// date, also after edits.
 func (s *Service) SaveTransaction(ctx context.Context, a account.Account, t Transaction) (Transaction, error) {
+	var old Transaction
+	var err error
+	if t.ID != "" {
+		if old, err = s.Repo.Transaction(ctx, a.ID, t.ID); err != nil {
+			return t, err
+		}
+		t.SecurityID = old.SecurityID
+	}
 	if err := CheckTransaction(t); err != nil {
 		return t, err
 	}
@@ -700,15 +721,6 @@ func (s *Service) SaveTransaction(ctx context.Context, a account.Account, t Tran
 		return t, err
 	}
 	t.OwnerID, t.UpdatedAt = a.ID, s.now()
-	var old Transaction
-	if t.ID != "" {
-		if old, err = s.Repo.Transaction(ctx, a.ID, t.ID); err != nil {
-			return t, err
-		}
-		if old.SecurityID != t.SecurityID {
-			return t, ErrNotFound
-		}
-	}
 	var list []Transaction
 	for _, x := range all {
 		if x.SecurityID == t.SecurityID && x.ID != t.ID {
@@ -771,8 +783,17 @@ func sortTransactions(ts []Transaction) {
 	})
 }
 
-// SaveDividend creates or updates a dividend on one of a's securities.
+// SaveDividend creates or updates a dividend on one of a's securities; an
+// edit stays on its security.
 func (s *Service) SaveDividend(ctx context.Context, a account.Account, d Dividend) (Dividend, error) {
+	var old Dividend
+	if d.ID != "" {
+		var err error
+		if old, err = s.Repo.Dividend(ctx, a.ID, d.ID); err != nil {
+			return d, err
+		}
+		d.SecurityID = old.SecurityID
+	}
 	if err := CheckDividend(d); err != nil {
 		return d, err
 	}
@@ -783,13 +804,6 @@ func (s *Service) SaveDividend(ctx context.Context, a account.Account, d Dividen
 	if d.ID == "" {
 		d.ID, d.Version, d.CreatedAt = id.New(), 1, d.UpdatedAt
 		return d, s.Repo.InsertDividend(ctx, d)
-	}
-	old, err := s.Repo.Dividend(ctx, a.ID, d.ID)
-	if err != nil {
-		return d, err
-	}
-	if old.SecurityID != d.SecurityID {
-		return d, ErrNotFound
 	}
 	want := d.Version
 	d.CreatedAt, d.Version = old.CreatedAt, want+1
@@ -874,4 +888,82 @@ func (s *Service) Years(ctx context.Context, a account.Account) (YearsView, erro
 		v.Chart = append(v.Chart, x)
 	}
 	return v, nil
+}
+
+// ── reads and deletes of a's own data (data scope "privat") ──
+
+// Asset loads one of a's assets.
+func (s *Service) Asset(ctx context.Context, a account.Account, id string) (Asset, error) {
+	return s.Repo.Asset(ctx, a.ID, id)
+}
+
+// DeleteAsset removes one of a's assets.
+func (s *Service) DeleteAsset(ctx context.Context, a account.Account, id string) error {
+	return s.Repo.DeleteAsset(ctx, a.ID, id)
+}
+
+// Security loads one of a's securities (see Detail for its page).
+func (s *Service) Security(ctx context.Context, a account.Account, id string) (Security, error) {
+	return s.Repo.Security(ctx, a.ID, id)
+}
+
+// DeleteSecurity removes one of a's securities; ErrInUse while
+// transactions or dividends refer to it.
+func (s *Service) DeleteSecurity(ctx context.Context, a account.Account, id string) error {
+	return s.Repo.DeleteSecurity(ctx, a.ID, id)
+}
+
+// Transaction loads one of a's transactions.
+func (s *Service) Transaction(ctx context.Context, a account.Account, id string) (Transaction, error) {
+	return s.Repo.Transaction(ctx, a.ID, id)
+}
+
+// Dividend loads one of a's dividends.
+func (s *Service) Dividend(ctx context.Context, a account.Account, id string) (Dividend, error) {
+	return s.Repo.Dividend(ctx, a.ID, id)
+}
+
+// DeleteDividend removes one of a's dividends and returns it.
+func (s *Service) DeleteDividend(ctx context.Context, a account.Account, id string) (Dividend, error) {
+	d, err := s.Repo.Dividend(ctx, a.ID, id)
+	if err != nil {
+		return d, err
+	}
+	return d, s.Repo.DeleteDividend(ctx, a.ID, d.ID)
+}
+
+// Year loads a's snapshot of one year.
+func (s *Service) Year(ctx context.Context, a account.Account, year int) (Year, error) {
+	return s.Repo.Year(ctx, a.ID, year)
+}
+
+// DraftYear proposes a new snapshot for year, in the currency of a's newest
+// one (the base currency if there is none).
+func (s *Service) DraftYear(ctx context.Context, a account.Account, year int) (Year, error) {
+	ys, err := s.Repo.Years(ctx, a.ID)
+	if err != nil {
+		return Year{}, err
+	}
+	y := Year{Year: year, Currency: s.Base}
+	if len(ys) > 0 {
+		y.Currency = ys[len(ys)-1].Currency
+	}
+	return y, nil
+}
+
+// DeleteYear removes a's snapshot of one year.
+func (s *Service) DeleteYear(ctx context.Context, a account.Account, year int) error {
+	return s.Repo.DeleteYear(ctx, a.ID, year)
+}
+
+// ErrAdminOnly is returned when only an admin may see something.
+var ErrAdminOnly = errors.New("finanzen: admins only")
+
+// LastRun is the latest market data refresh. Only an admin sees it: it
+// names the securities of every account.
+func (s *Service) LastRun(ctx context.Context, a account.Account) (Run, error) {
+	if !a.IsAdmin {
+		return Run{}, ErrAdminOnly
+	}
+	return s.Market.LastRun(ctx)
 }

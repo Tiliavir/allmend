@@ -130,6 +130,14 @@ func (s *Service) Save(ctx context.Context, l Link) (Link, error) {
 	return l, s.Repo.Update(ctx, l)
 }
 
+// All lists every link in display order (for the admin).
+func (s *Service) All(ctx context.Context) ([]Link, error) { return s.Repo.List(ctx) }
+
+// Get loads one link (for the admin).
+func (s *Service) Get(ctx context.Context, linkID string) (Link, error) {
+	return s.Repo.Get(ctx, linkID)
+}
+
 // Delete removes a link.
 func (s *Service) Delete(ctx context.Context, linkID string) error { return s.Repo.Delete(ctx, linkID) }
 
