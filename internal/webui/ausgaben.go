@@ -606,51 +606,64 @@ func (sp agSplit) shares(g ausgaben.Group) ([]ausgaben.Share, []string) {
 	return shares, probs
 }
 
-func (s *Server) agSave(w http.ResponseWriter, r *http.Request, a account.Account) {
-	g, people, ok := s.agLoad(w, r, a)
-	if !ok {
-		return
-	}
-	var probs []string
+// agEntryOf reads the entry fields of the form; false for an unknown kind
+// or a missing version of an existing entry.
+func agEntryOf(r *http.Request, g ausgaben.Group) (ausgaben.Entry, bool) {
 	e := ausgaben.Entry{
 		ID: r.PathValue("e"), GroupID: g.ID, Kind: ausgaben.Kind(r.PostFormValue("art")), Date: r.PostFormValue("date"),
 		Description: strings.TrimSpace(r.PostFormValue("description")), Category: strings.TrimSpace(r.PostFormValue("category")),
 		Currency: strings.TrimSpace(r.PostFormValue("currency")), PaidBy: r.PostFormValue("paid_by"),
 	}
 	if e.Kind != ausgaben.Expense && e.Kind != ausgaben.Payment {
-		s.status(w, r, http.StatusBadRequest)
-		return
+		return e, false
 	}
-	if e.ID != "" {
-		v, err := strconv.Atoi(r.PostFormValue("version"))
-		if err != nil {
-			s.status(w, r, http.StatusBadRequest)
-			return
-		}
-		e.Version = v
+	if e.ID == "" {
+		return e, true
 	}
-	f := agEntryForm{Group: g, People: people, Amount: r.PostFormValue("amount"), To: r.PostFormValue("to"),
-		Split: agSplit{Mode: "gleich", For: map[string]bool{}, Amounts: map[string]string{}}}
+	v, err := strconv.Atoi(r.PostFormValue("version"))
+	e.Version = v
+	return e, err == nil
+}
+
+// readAmounts sets e's amount and shares (a payment goes to f.To, an
+// expense is split as the form says); it returns the problems.
+func (f *agEntryForm) readAmounts(r *http.Request, e *ausgaben.Entry) []string {
+	var probs []string
 	amount, err := parseMoney(f.Amount)
 	if err != nil || amount == 0 {
 		probs = append(probs, "Betrag fehlt oder ist ungültig")
 	}
 	e.Amount = amount
-	if e.Kind == ausgaben.Payment {
-		if f.To != "" {
-			e.Shares = []ausgaben.Share{{AccountID: f.To, Amount: amount}}
-		}
-	} else {
+	if e.Kind != ausgaben.Payment {
 		var p []string
-		f.Split, e.Shares, p = agParseSplit(r, g, amount, e.PaidBy)
-		probs = append(probs, p...)
+		f.Split, e.Shares, p = agParseSplit(r, f.Group, amount, e.PaidBy)
+		return append(probs, p...)
 	}
+	if f.To != "" {
+		e.Shares = []ausgaben.Share{{AccountID: f.To, Amount: amount}}
+	}
+	return probs
+}
+
+func (s *Server) agSave(w http.ResponseWriter, r *http.Request, a account.Account) {
+	g, people, ok := s.agLoad(w, r, a)
+	if !ok {
+		return
+	}
+	e, ok := agEntryOf(r, g)
+	if !ok {
+		s.status(w, r, http.StatusBadRequest)
+		return
+	}
+	f := agEntryForm{Group: g, People: people, Amount: r.PostFormValue("amount"), To: r.PostFormValue("to"),
+		Split: agSplit{Mode: "gleich", For: map[string]bool{}, Amounts: map[string]string{}}}
+	probs := f.readAmounts(r, &e)
 	f.E = e
 	if len(probs) > 0 {
 		s.agEntryPage(w, r, a, http.StatusUnprocessableEntity, f, strings.Join(probs, ". ")+".")
 		return
 	}
-	_, err = s.Ausgaben.SaveEntry(r.Context(), a, e)
+	_, err := s.Ausgaben.SaveEntry(r.Context(), a, e)
 	if msg := agProblems(err); msg != "" {
 		s.agEntryPage(w, r, a, http.StatusUnprocessableEntity, f, msg)
 		return

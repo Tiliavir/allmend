@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -444,6 +445,28 @@ func (s *Server) schiffePlace(w http.ResponseWriter, r *http.Request, a account.
 	s.redirect(w, r, pathGame+id, "Flotte aufgestellt.")
 }
 
+// shotForm reads the cells shot at ("c") and the firing ship ("schiff",
+// mines variant only; NoShip without it).
+func shotForm(r *http.Request, size int) ([][2]int, int, error) {
+	var cells [][2]int
+	for _, c := range r.PostForm["c"] {
+		x, y, err := schiffe.ParseCoord(c, size)
+		if err != nil {
+			return nil, 0, fmt.Errorf("%w: %v", schiffe.ErrShot, err)
+		}
+		cells = append(cells, [2]int{x, y})
+	}
+	v, ok := r.PostForm["schiff"]
+	if !ok {
+		return cells, schiffe.NoShip, nil
+	}
+	n, err := strconv.Atoi(v[0])
+	if err != nil || len(v) != 1 {
+		return nil, 0, fmt.Errorf("%w: unbekanntes Schiff", schiffe.ErrShot)
+	}
+	return cells, n, nil
+}
+
 func (s *Server) schiffeFire(w http.ResponseWriter, r *http.Request, a account.Account) {
 	id := r.PathValue("id")
 	if err := r.ParseForm(); err != nil {
@@ -459,37 +482,21 @@ func (s *Server) schiffeFire(w http.ResponseWriter, r *http.Request, a account.A
 		s.fail(w, r, err)
 		return
 	}
-	var cells [][2]int
-	for _, c := range r.PostForm["c"] {
-		x, y, err := schiffe.ParseCoord(c, g.Variant.Size())
-		if err != nil {
-			s.schiffeGameErr(w, r, a, id, fmt.Errorf("%w: %v", schiffe.ErrShot, err), nil)
-			return
-		}
-		cells = append(cells, [2]int{x, y})
+	cells, ship, err := shotForm(r, g.Variant.Size())
+	var shots []schiffe.Shot
+	if err == nil {
+		g, shots, err = s.Schiffe.Fire(r.Context(), a, id, cells, ship)
 	}
-	ship := schiffe.NoShip
-	if v, ok := r.PostForm["schiff"]; ok {
-		n, err := strconv.Atoi(v[0])
-		if err != nil || len(v) != 1 {
-			s.schiffeGameErr(w, r, a, id, fmt.Errorf("%w: unbekanntes Schiff", schiffe.ErrShot), nil)
-			return
-		}
-		ship = n
-	}
-	g, shots, err := s.Schiffe.Fire(r.Context(), a, id, cells, ship)
 	if err != nil {
 		s.schiffeGameErr(w, r, a, id, err, nil)
 		return
 	}
 	s.hub.publish(id, g.Version)
-	msg := ""
-	for i, sh := range shots {
-		if i > 0 {
-			msg += ", "
-		}
-		msg += schiffe.Coord(sh.X, sh.Y) + ": " + shotText(g, sh)
+	var said []string
+	for _, sh := range shots {
+		said = append(said, schiffe.Coord(sh.X, sh.Y)+": "+shotText(g, sh))
 	}
+	msg := strings.Join(said, ", ")
 	switch {
 	case g.Status == schiffe.Finished && g.Winner == a.ID:
 		msg += " – gewonnen!"
