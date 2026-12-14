@@ -80,12 +80,10 @@ type GoogleIdentity struct {
 	EmailVerified        bool
 }
 
-// LoginGoogle maps a verified Google identity to an account. An invited
-// account is bound to the Google subject on its first login.
-func (s *Service) LoginGoogle(ctx context.Context, g GoogleIdentity) (Account, error) {
-	if g.Subject == "" || !g.EmailVerified {
-		return Account{}, ErrLoginFailed
-	}
+// googleAccount is the account of the Google identity: linked by its
+// subject, or else by its e-mail address if that account has no Google
+// link yet (the link is set on the returned account).
+func (s *Service) googleAccount(ctx context.Context, g GoogleIdentity) (Account, error) {
 	a, err := s.Repo.ByGoogleSub(ctx, g.Subject)
 	if errors.Is(err, ErrNotFound) {
 		email, eerr := NormalizeEmail(g.Email)
@@ -103,6 +101,19 @@ func (s *Service) LoginGoogle(ctx context.Context, g GoogleIdentity) (Account, e
 	}
 	if err != nil {
 		return Account{}, fmt.Errorf("account.LoginGoogle: %w", err)
+	}
+	return a, nil
+}
+
+// LoginGoogle maps a verified Google identity to an account. An invited
+// account is bound to the Google subject on its first login.
+func (s *Service) LoginGoogle(ctx context.Context, g GoogleIdentity) (Account, error) {
+	if g.Subject == "" || !g.EmailVerified {
+		return Account{}, ErrLoginFailed
+	}
+	a, err := s.googleAccount(ctx, g)
+	if err != nil {
+		return Account{}, err
 	}
 	if a.Status == Disabled {
 		return Account{}, ErrLoginFailed

@@ -2,14 +2,12 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/tiliavir/allmend/internal/db"
-	"github.com/tiliavir/allmend/internal/migrations"
 	"github.com/tiliavir/allmend/internal/schiffe"
 	"github.com/tiliavir/allmend/internal/store"
 )
@@ -18,32 +16,17 @@ import (
 // their shots name no ship.
 func TestSeaMinesMigration(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "allmend.db")
 	ctx := context.Background()
-	d, err := db.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	opt := db.Options{BackupDir: filepath.Join(dir, "backup")}
-	all := migrations.All()
-	if _, err := db.Migrate(ctx, d, all[:9], opt); err != nil {
-		t.Fatal(err)
-	}
+	d, up := migratedTo(t, 9)
 	now := "2026-01-01T00:00:00Z"
-	for _, stmt := range []string{
-		`INSERT INTO accounts (id, email, status, created_at, updated_at) VALUES ('a','a@example.org','active','` + now + `','` + now + `')`,
-		`INSERT INTO accounts (id, email, status, created_at, updated_at) VALUES ('b','b@example.org','active','` + now + `','` + now + `')`,
-		`INSERT INTO games (id, player_a, player_b, variant, touching, auto_water, status, turn, winner, version, created_at, updated_at) VALUES ('g','a','b','salve',0,1,'laeuft','b',NULL,4,'` + now + `','` + now + `')`,
+	execAll(t, d,
+		`INSERT INTO accounts (id, email, status, created_at, updated_at) VALUES ('a','a@example.org','active','`+now+`','`+now+`')`,
+		`INSERT INTO accounts (id, email, status, created_at, updated_at) VALUES ('b','b@example.org','active','`+now+`','`+now+`')`,
+		`INSERT INTO games (id, player_a, player_b, variant, touching, auto_water, status, turn, winner, version, created_at, updated_at) VALUES ('g','a','b','salve',0,1,'laeuft','b',NULL,4,'`+now+`','`+now+`')`,
 		`INSERT INTO game_ships (game_id, player_id, idx, size, x, y, horizontal) VALUES ('g','a',0,5,0,0,1), ('g','b',0,5,0,2,0)`,
-		`INSERT INTO game_shots (game_id, seq, shooter, x, y, result, at) VALUES ('g',1,'a',0,2,'treffer','` + now + `'), ('g',2,'a',9,9,'wasser','` + now + `')`,
-	} {
-		if _, err := d.ExecContext(ctx, stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
-		}
-	}
-	if _, err := db.Migrate(ctx, d, all, opt); err != nil {
+		`INSERT INTO game_shots (game_id, seq, shooter, x, y, result, at) VALUES ('g',1,'a',0,2,'treffer','`+now+`'), ('g',2,'a',9,9,'wasser','`+now+`')`,
+	)
+	if err := up(); err != nil {
 		t.Fatal(err)
 	}
 	g, err := store.New(d).Schiffe().Get(ctx, "g")
@@ -56,6 +39,14 @@ func TestSeaMinesMigration(t *testing.T) {
 	if len(g.Shots) != 2 || g.Shots[0].Result != schiffe.Hit || g.Shots[0].Ship != schiffe.NoShip {
 		t.Fatalf("shots after migration: %+v", g.Shots)
 	}
+	checkGamesReferences(t, d, now)
+}
+
+// checkGamesReferences: the rebuilt tables point to games, enforced, and a
+// mine shot needs a ship.
+func checkGamesReferences(t *testing.T, d *sql.DB, now string) {
+	t.Helper()
+	ctx := context.Background()
 	var schema string
 	if err := d.QueryRowContext(ctx, `SELECT group_concat(sql, ' ') FROM sqlite_master WHERE name IN ('game_ships', 'game_shots', 'game_mines')`).Scan(&schema); err != nil {
 		t.Fatal(err)

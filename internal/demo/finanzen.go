@@ -9,10 +9,6 @@ import (
 	"github.com/tiliavir/allmend/internal/finanzen"
 )
 
-// finanzen gives Anna a few assets, three securities with monthly savings,
-// a sale and dividends, about three years of made-up prices and yearly
-// snapshots. Market data goes straight into the market store, as the daily
-// job would put it there.
 // randomPrices is a random walk of weekday closes from first to today.
 func (s *seeder) randomPrices(first time.Time, start, drift, vol float64) []finanzen.Price {
 	var ps []finanzen.Price
@@ -27,7 +23,42 @@ func (s *seeder) randomPrices(first time.Time, start, drift, vol float64) []fina
 	return ps
 }
 
+// finanzen gives Anna a few assets, three securities with monthly savings,
+// a sale and dividends, about three years of made-up prices and yearly
+// snapshots. Market data goes straight into the market store, as the daily
+// job would put it there.
 func (s *seeder) finanzen(ctx context.Context, f *family) error {
+	fin := s.Finanzen
+	if err := s.finAssets(ctx, f); err != nil {
+		return err
+	}
+	secs, err := s.finSecurities(ctx, f)
+	if err != nil {
+		return err
+	}
+	if err := s.finTrades(ctx, f, secs); err != nil {
+		return err
+	}
+	if err := s.finDividends(ctx, f, secs); err != nil {
+		return err
+	}
+	at := s.today
+	if err := fin.Market.AddRate(ctx, finanzen.Rate{Currency: "CHF", Base: "EUR", Date: s.date(1), Rate: 1.07}, at); err != nil {
+		return err
+	}
+	if err := s.finYears(ctx, f); err != nil {
+		return err
+	}
+	return fin.Market.AddRun(ctx, finanzen.Run{At: at.Add(5 * time.Hour), OK: true, Message: "3 neue Kurse, 1 von 1 Wechselkursen"})
+}
+
+// demoSec is a security of the demo with the parameters of its price walk.
+type demoSec struct {
+	finanzen.Security
+	start, drift, vol float64
+}
+
+func (s *seeder) finAssets(ctx context.Context, f *family) error {
 	fin := s.Finanzen
 	for _, a := range []finanzen.Asset{
 		{Name: "Girokonto", Kind: finanzen.Konto, Currency: "EUR", ValueCents: 412_530, AsOf: s.date(9)},
@@ -40,11 +71,13 @@ func (s *seeder) finanzen(ctx context.Context, f *family) error {
 			return err
 		}
 	}
-	type sec struct {
-		finanzen.Security
-		start, drift, vol float64
-	}
-	secs := []sec{
+	return nil
+}
+
+// finSecurities saves the securities with three years of prices.
+func (s *seeder) finSecurities(ctx context.Context, f *family) ([]finanzen.Security, error) {
+	fin := s.Finanzen
+	secs := []demoSec{
 		{finanzen.Security{Name: "Welt-ETF", Kind: finanzen.ETF, Currency: "EUR", ISIN: "IE0000000018", Symbol: "WELT.DEMO",
 			Weights: []finanzen.Weight{{Dimension: finanzen.Sector, Label: "Technologie", Weight: 0.26}, {Dimension: finanzen.Sector, Label: "Finanzen", Weight: 0.16},
 				{Dimension: finanzen.Sector, Label: "Gesundheit", Weight: 0.11}, {Dimension: finanzen.Country, Label: "USA", Weight: 0.62},
@@ -57,17 +90,24 @@ func (s *seeder) finanzen(ctx context.Context, f *family) error {
 	}
 	at := s.today
 	first := s.today.AddDate(-3, 0, 0)
+	out := make([]finanzen.Security, len(secs))
 	for i := range secs {
 		saved, err := fin.SaveSecurity(ctx, f.anna, secs[i].Security)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		secs[i].Security = saved
+		out[i] = saved
 		ps := s.randomPrices(first, secs[i].start, secs[i].drift, secs[i].vol)
 		if _, err := fin.Market.AddPrices(ctx, saved.Symbol, ps, at); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return out, nil
+}
+
+// finTrades: savings plans and one stock bought and partly sold.
+func (s *seeder) finTrades(ctx context.Context, f *family, secs []finanzen.Security) error {
+	fin := s.Finanzen
 	buy := func(sec finanzen.Security, date string, qty float64, price int64) error {
 		_, err := fin.SaveTransaction(ctx, f.anna, finanzen.Transaction{SecurityID: sec.ID, Date: date, Type: finanzen.Buy, Quantity: qty, PriceCents: price, FeesCents: 100})
 		return err
@@ -75,20 +115,25 @@ func (s *seeder) finanzen(ctx context.Context, f *family) error {
 	// Savings plans: monthly into the world ETF, quarterly into emerging markets.
 	for m := 34; m >= 1; m-- {
 		d := s.today.AddDate(0, -m, 0).Format(time.DateOnly)
-		err := buy(secs[0].Security, d, 4, int64(9500+(34-m)*120))
+		err := buy(secs[0], d, 4, int64(9500+(34-m)*120))
 		if err == nil && m%3 == 0 {
-			err = buy(secs[1].Security, d, 10, int64(2800+(34-m)*10))
+			err = buy(secs[1], d, 10, int64(2800+(34-m)*10))
 		}
 		if err != nil {
 			return err
 		}
 	}
-	if err := buy(secs[2].Security, s.date(900), 15, 24550); err != nil {
+	if err := buy(secs[2], s.date(900), 15, 24550); err != nil {
 		return err
 	}
 	if _, err := fin.SaveTransaction(ctx, f.anna, finanzen.Transaction{SecurityID: secs[2].ID, Date: s.date(300), Type: finanzen.Sell, Quantity: 5, PriceCents: 26800, FeesCents: 1500}); err != nil {
 		return err
 	}
+	return nil
+}
+
+func (s *seeder) finDividends(ctx context.Context, f *family, secs []finanzen.Security) error {
+	fin := s.Finanzen
 	for y := 2; y >= 0; y-- {
 		for _, dv := range []finanzen.Dividend{
 			{SecurityID: secs[0].ID, Date: s.today.AddDate(-y, -2, 0).Format(time.DateOnly), Currency: secs[0].Currency, AmountCents: int64(6000 + (2-y)*3500)},
@@ -99,9 +144,12 @@ func (s *seeder) finanzen(ctx context.Context, f *family) error {
 			}
 		}
 	}
-	if err := fin.Market.AddRate(ctx, finanzen.Rate{Currency: "CHF", Base: "EUR", Date: s.date(1), Rate: 1.07}, at); err != nil {
-		return err
-	}
+	return nil
+}
+
+// finYears: five years of the wealth history.
+func (s *seeder) finYears(ctx context.Context, f *family) error {
+	fin := s.Finanzen
 	for i, y := 0, s.today.Year()-5; y < s.today.Year(); i, y = i+1, y+1 {
 		k := int64(i)
 		yr := finanzen.Year{Year: y, Currency: "EUR", IncomeCents: (7_800_000 + k*300_000), TaxCents: (1_560_000 + k*60_000), PensionCents: 2_000_000 + k*400_000,
@@ -113,5 +161,5 @@ func (s *seeder) finanzen(ctx context.Context, f *family) error {
 			return err
 		}
 	}
-	return fin.Market.AddRun(ctx, finanzen.Run{At: at.Add(5 * time.Hour), OK: true, Message: "3 neue Kurse, 1 von 1 Wechselkursen"})
+	return nil
 }

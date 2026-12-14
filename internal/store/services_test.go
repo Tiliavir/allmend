@@ -34,20 +34,22 @@ func TestEditsStayOnTheirParent(t *testing.T) {
 	recurringKeepsItsDay(t)
 }
 
+func saveETF(t *testing.T, fin *finanzen.Service, anna account.Account, name string) finanzen.Security {
+	t.Helper()
+	x, err := fin.SaveSecurity(context.Background(), anna, finanzen.Security{Name: name, Kind: finanzen.ETF, Currency: "EUR"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
 // editsStayFinanzen: an edit keeps the archive state, a transaction or
 // dividend stays on its security; a new year takes the last currency.
 func editsStayFinanzen(t *testing.T, s *store.Store, anna account.Account, now time.Time) {
 	t.Helper()
 	ctx := context.Background()
 	fin := &finanzen.Service{Repo: s.Finanzen(), Market: s.Finanzen(), Base: "EUR", Now: func() time.Time { return now }}
-	sec := func(name string) finanzen.Security {
-		x, err := fin.SaveSecurity(ctx, anna, finanzen.Security{Name: name, Kind: finanzen.ETF, Currency: "EUR"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return x
-	}
-	a, b := sec("A"), sec("B")
+	a, b := saveETF(t, fin, anna, "A"), saveETF(t, fin, anna, "B")
 	if err := fin.SetArchived(ctx, anna, a.ID, true, "2026-03-15"); err != nil {
 		t.Fatal(err)
 	}

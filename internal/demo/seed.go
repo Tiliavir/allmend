@@ -165,26 +165,46 @@ func (s *seeder) velo(ctx context.Context, f *family) error {
 	if err != nil {
 		return err
 	}
-	// Tours on about 3 years of days: more in summer, mostly on the gravel bike.
+	if err := s.annaTours(ctx, f, gravel, city); err != nil {
+		return err
+	}
+	if err := s.veloExtras(ctx, f, gravel, city); err != nil {
+		return err
+	}
+	return s.benTours(ctx, f)
+}
+
+// annaTours: tours on about 3 years of days, more in summer, mostly on the gravel bike.
+func (s *seeder) annaTours(ctx context.Context, f *family, gravel, city velo.Bike) error {
 	start := time.Date(s.today.Year()-2, 1, 1, 0, 0, 0, 0, time.UTC)
 	for d := start; !d.After(s.today); d = d.AddDate(0, 0, 1) {
 		season := 0.5 - 0.5*math.Cos(2*math.Pi*float64(d.YearDay())/365)
 		if s.rnd.Float64() > 0.06+0.3*season {
 			continue
 		}
-		t := velo.Tour{Date: d.Format(time.DateOnly), BikeID: gravel.ID}
-		if s.rnd.IntN(4) == 0 {
-			t.BikeID, t.DistanceKm, t.ElevationM = city.ID, round1(4+s.rnd.Float64()*12), s.rnd.IntN(80)
-			t.Title = "Zum Bäcker"
-		} else {
-			t.DistanceKm = round1(20 + s.rnd.Float64()*60 + 30*season*s.rnd.Float64())
-			t.ElevationM = int(t.DistanceKm * (6 + s.rnd.Float64()*12))
-			t.Title = tourNames[s.rnd.IntN(len(tourNames))]
-		}
-		if _, err := s.Velo.SaveTour(ctx, f.anna, t); err != nil {
+		if _, err := s.Velo.SaveTour(ctx, f.anna, s.randomTour(d, season, gravel, city)); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// randomTour on day d: a quarter are short city rides, the rest gravel tours.
+func (s *seeder) randomTour(d time.Time, season float64, gravel, city velo.Bike) velo.Tour {
+	t := velo.Tour{Date: d.Format(time.DateOnly), BikeID: gravel.ID}
+	if s.rnd.IntN(4) == 0 {
+		t.BikeID, t.DistanceKm, t.ElevationM = city.ID, round1(4+s.rnd.Float64()*12), s.rnd.IntN(80)
+		t.Title = "Zum Bäcker"
+	} else {
+		t.DistanceKm = round1(20 + s.rnd.Float64()*60 + 30*season*s.rnd.Float64())
+		t.ElevationM = int(t.DistanceKm * (6 + s.rnd.Float64()*12))
+		t.Title = tourNames[s.rnd.IntN(len(tourNames))]
+	}
+	return t
+}
+
+// veloExtras: repairs, year comments and monthly goals.
+func (s *seeder) veloExtras(ctx context.Context, f *family, gravel, city velo.Bike) error {
 	odo := 4120.0
 	for _, r := range []velo.Repair{
 		{BikeID: gravel.ID, Date: s.date(640), CostCents: 4590, Title: "Kette und Kassette", OdometerKm: &odo},
@@ -208,6 +228,10 @@ func (s *seeder) velo(ctx context.Context, f *family) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func (s *seeder) benTours(ctx context.Context, f *family) error {
 	mtb, err := s.Velo.SaveBike(ctx, f.ben, velo.Bike{Name: "Bergvelo", Color: "#7a3e5c"})
 	if err != nil {
 		return err
@@ -402,7 +426,6 @@ func (s *seeder) schiffe(ctx context.Context, f *family) error {
 	return s.game(ctx, f.ben, f.anna, schiffe.Mines, 14)
 }
 
-// game plays turns (−1: until the end) with random but legal shots.
 // randomShots are as many random cells as p may fire at, none shot at,
 // blocked or part of a sunk ship (also ships lost on a mine).
 func (s *seeder) randomShots(g schiffe.Game, p string) [][2]int {
@@ -439,6 +462,7 @@ func firstAfloat(g schiffe.Game, p string) int {
 	return schiffe.NoShip
 }
 
+// game plays turns (−1: until the end) with random but legal shots.
 func (s *seeder) game(ctx context.Context, a, b account.Account, v schiffe.Variant, turns int) error {
 	g, err := s.Schiffe.Challenge(ctx, a, b.ID, v, false, true)
 	if err != nil {
@@ -516,17 +540,7 @@ func (s *seeder) settle(ctx context.Context, f *family, g ausgaben.Group) (strin
 	if err != nil {
 		return "", err
 	}
-	// The payment's day must have no other entry, or the order within the
-	// day would decide whether it settles.
-	used := map[string]bool{}
-	for _, e := range entries {
-		used[e.Date] = true
-	}
-	ago := 42
-	for used[s.date(ago)] {
-		ago++
-	}
-	cut := s.date(ago)
+	cut := s.freeDay(entries, 42)
 	var before []ausgaben.Entry
 	for _, e := range entries {
 		if e.Currency == "EUR" && e.Date < cut {
@@ -534,18 +548,40 @@ func (s *seeder) settle(ctx context.Context, f *family, g ausgaben.Group) (strin
 		}
 	}
 	for _, b := range ausgaben.Balances(g, before) {
-		for _, t := range ausgaben.Settle(b) {
-			payer := f.anna
-			if t.From == f.ben.ID {
-				payer = f.ben
-			}
-			if _, err := s.Ausgaben.SaveEntry(ctx, payer, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Payment, Date: cut, Description: "Ausgleich",
-				Amount: t.Amount, Currency: t.Currency, PaidBy: t.From, Shares: []ausgaben.Share{{AccountID: t.To, Amount: t.Amount}}}); err != nil {
-				return "", err
-			}
+		if err := s.pay(ctx, f, g, cut, ausgaben.Settle(b)); err != nil {
+			return "", err
 		}
 	}
 	return cut, nil
+}
+
+// freeDay is the first day from ago days back on without an entry: the
+// payment's day must have no other entry, or the order within the day
+// would decide whether it settles.
+func (s *seeder) freeDay(entries []ausgaben.Entry, ago int) string {
+	used := map[string]bool{}
+	for _, e := range entries {
+		used[e.Date] = true
+	}
+	for used[s.date(ago)] {
+		ago++
+	}
+	return s.date(ago)
+}
+
+// pay books the transfers as payments on day.
+func (s *seeder) pay(ctx context.Context, f *family, g ausgaben.Group, day string, ts []ausgaben.Transfer) error {
+	for _, t := range ts {
+		payer := f.anna
+		if t.From == f.ben.ID {
+			payer = f.ben
+		}
+		if _, err := s.Ausgaben.SaveEntry(ctx, payer, ausgaben.Entry{GroupID: g.ID, Kind: ausgaben.Payment, Date: day, Description: "Ausgleich",
+			Amount: t.Amount, Currency: t.Currency, PaidBy: t.From, Shares: []ausgaben.Share{{AccountID: t.To, Amount: t.Amount}}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *seeder) ausgaben(ctx context.Context, f *family) error {
@@ -593,16 +629,7 @@ func (s *seeder) benChanges(ctx context.Context, f *family, g ausgaben.Group, cu
 	if err != nil {
 		return err
 	}
-	var open []ausgaben.Entry // Anna's open EUR expenses, newest first
-	var ski ausgaben.Entry
-	for _, e := range entries {
-		switch {
-		case e.Description == "Skipass":
-			ski = e
-		case e.Currency == "EUR" && e.Kind == ausgaben.Expense && e.Date > cut && e.RecurringID == "" && e.PaidBy == f.anna.ID:
-			open = append(open, e)
-		}
-	}
+	open, ski := annasOpen(entries, f.anna.ID, cut)
 	if len(open) < 2 || ski.ID == "" {
 		return fmt.Errorf("demo: too few entries to change (%d)", len(open))
 	}
@@ -626,10 +653,22 @@ func (s *seeder) benChanges(ctx context.Context, f *family, g ausgaben.Group, cu
 	for _, row := range v.Recurrings {
 		if r := row.Recurring; r.Description == "Strom" {
 			r.Amount, r.Shares = 89_00, ausgaben.Equal(g, 89_00, r.PaidBy, g.Members)
-			if _, err := s.Ausgaben.SaveRecurring(ctx, f.ben, r); err != nil {
-				return err
-			}
+			_, err = s.Ausgaben.SaveRecurring(ctx, f.ben, r)
 		}
 	}
-	return nil
+	return err
+}
+
+// annasOpen are Anna's open EUR expenses after cut (newest first) and the
+// ski pass.
+func annasOpen(entries []ausgaben.Entry, anna, cut string) (open []ausgaben.Entry, ski ausgaben.Entry) {
+	for _, e := range entries {
+		switch {
+		case e.Description == "Skipass":
+			ski = e
+		case e.Currency == "EUR" && e.Kind == ausgaben.Expense && e.Date > cut && e.RecurringID == "" && e.PaidBy == anna:
+			open = append(open, e)
+		}
+	}
+	return open, ski
 }

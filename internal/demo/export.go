@@ -172,35 +172,50 @@ var (
 func (e *exporter) rewrite(from, body string, follow bool) (string, error) {
 	var errs []error
 	out := attrRe.ReplaceAllStringFunc(body, func(m string) string {
-		sub := attrRe.FindStringSubmatch(m)
-		attr, raw := sub[1], html.UnescapeString(sub[2])
-		if raw == "" || strings.HasPrefix(raw, "#") || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
-			return m // fragment or external
-		}
-		if p, ok := strings.CutPrefix(raw, "/static/"); ok {
-			if _, err := fs.Stat(e.static, p); err != nil {
-				if _, gzErr := fs.Stat(e.static, p+".gz"); gzErr != nil {
-					errs = append(errs, fmt.Errorf("demo: %s references missing asset %s", from, raw))
-				}
-			}
-			return attr + `="` + html.EscapeString(e.base+"static/"+p) + `"`
-		}
-		target, frag, _ := strings.Cut(raw, "#")
-		c, err := canonical(target)
+		r, err := e.rewriteRef(m, follow)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", from, err))
-			return m
+			errs = append(errs, fmt.Errorf("demo: %s: %w", from, err))
 		}
-		if follow && attr == "href" {
-			e.enqueue(c)
-		}
-		h := e.href(c)
-		if frag != "" {
-			h += "#" + frag
-		}
-		return attr + `="` + html.EscapeString(h) + `"`
+		return r
 	})
 	return out, errors.Join(errs...)
+}
+
+// rewriteRef rewrites one href/src attribute m to the static site; follow
+// queues linked pages for export.
+func (e *exporter) rewriteRef(m string, follow bool) (string, error) {
+	sub := attrRe.FindStringSubmatch(m)
+	attr, raw := sub[1], html.UnescapeString(sub[2])
+	if raw == "" || strings.HasPrefix(raw, "#") || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return m, nil // fragment or external
+	}
+	if p, ok := strings.CutPrefix(raw, "/static/"); ok {
+		return attr + `="` + html.EscapeString(e.base+"static/"+p) + `"`, e.assetExists(p, raw)
+	}
+	target, frag, _ := strings.Cut(raw, "#")
+	c, err := canonical(target)
+	if err != nil {
+		return m, err
+	}
+	if follow && attr == "href" {
+		e.enqueue(c)
+	}
+	h := e.href(c)
+	if frag != "" {
+		h += "#" + frag
+	}
+	return attr + `="` + html.EscapeString(h) + `"`, nil
+}
+
+// assetExists: ui/static has p, plain or gzipped.
+func (e *exporter) assetExists(p, raw string) error {
+	if _, err := fs.Stat(e.static, p); err == nil {
+		return nil
+	}
+	if _, err := fs.Stat(e.static, p+".gz"); err != nil {
+		return fmt.Errorf("references missing asset %s", raw)
+	}
+	return nil
 }
 
 // forms queues every combination of the select options of GET forms; other

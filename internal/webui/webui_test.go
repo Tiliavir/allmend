@@ -434,8 +434,6 @@ func (f *fakeGoogle) provider(redirect string) *google.Provider {
 	return p
 }
 
-// TestPagesRender renders every page. With ALLMEND_HTML_DUMP set it writes
-// them there for the W3C validator (make validate, CI).
 // checkPage gets p and checks its status, that it has no inline style and
 // that a Kopie-zuerst page renders the same each time (the same data must
 // render the same HTML, or every visit would count as "newer"); covered
@@ -478,6 +476,8 @@ func (e *env) dumpRunningGame(t *testing.T, c *http.Client, game, dump string) {
 	_ = os.WriteFile(filepath.Join(dump, "schiffe-spiel.html"), []byte(running), 0o600)
 }
 
+// TestPagesRender renders every page. With ALLMEND_HTML_DUMP set it writes
+// them there for the W3C validator (make validate, CI).
 func TestPagesRender(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -742,7 +742,19 @@ func TestSeitenRightsOnCreate(t *testing.T) {
 		t.Errorf("read-all page rights: %+v", p)
 	}
 
-	// Missing or unknown choices are refused, nothing is stored.
+	e.rightsRefused(t, admin)
+
+	// An invalid title keeps the chosen rights and opens them.
+	r, body = e.postBody(admin, "/seiten", url.Values{"title": {""}, "body": {"x"}, "read": {"some"}, "write": {"some"}, "reader": {kimAcc.ID}})
+	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, `<details class="rights" open>`) ||
+		!strings.Contains(body, `name="reader" value="`+kimAcc.ID+`" checked`) || !strings.Contains(body, `name="read" value="some" checked`) {
+		t.Errorf("invalid create lost rights: %d", r.StatusCode)
+	}
+}
+
+// rightsRefused: missing or unknown choices are refused, nothing is stored.
+func (e *env) rightsRefused(t *testing.T, admin *http.Client) {
+	t.Helper()
 	for name, v := range map[string]url.Values{
 		"no rights":      {"title": {"A"}, "body": {"x"}},
 		"no write":       {"title": {"A"}, "body": {"x"}, "read": {"all"}},
@@ -753,15 +765,8 @@ func TestSeitenRightsOnCreate(t *testing.T) {
 			t.Errorf("%s: %d", name, r.StatusCode)
 		}
 	}
-	if _, err := e.st.Pages().BySlug(ctx, "a"); err == nil {
+	if _, err := e.st.Pages().BySlug(context.Background(), "a"); err == nil {
 		t.Error("refused page stored")
-	}
-
-	// An invalid title keeps the chosen rights and opens them.
-	r, body = e.postBody(admin, "/seiten", url.Values{"title": {""}, "body": {"x"}, "read": {"some"}, "write": {"some"}, "reader": {kimAcc.ID}})
-	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, `<details class="rights" open>`) ||
-		!strings.Contains(body, `name="reader" value="`+kimAcc.ID+`" checked`) || !strings.Contains(body, `name="read" value="some" checked`) {
-		t.Errorf("invalid create lost rights: %d", r.StatusCode)
 	}
 }
 

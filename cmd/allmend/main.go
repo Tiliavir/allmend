@@ -254,19 +254,10 @@ func migrate(dry bool) error {
 			return err
 		}
 		defer func() { _ = os.RemoveAll(tmp) }()
-		copyPath := filepath.Join(tmp, "allmend.db")
-		if _, err := os.Stat(path); err == nil {
-			src, err := db.Open(ctx, path)
-			if err != nil {
-				return err
-			}
-			_, err = src.ExecContext(ctx, `VACUUM main INTO ?`, copyPath)
-			_ = src.Close()
-			if err != nil {
-				return fmt.Errorf("copy database: %w", err)
-			}
+		if path, err = copyDB(ctx, path, tmp); err != nil {
+			return err
 		}
-		path, backupDir = copyPath, filepath.Join(tmp, "backup")
+		backupDir = filepath.Join(tmp, "backup")
 	}
 	d, err := db.Open(ctx, path)
 	if err != nil {
@@ -285,6 +276,31 @@ func migrate(dry bool) error {
 	if err != nil {
 		return err
 	}
+	_, err = os.Stdout.WriteString(migrateReport(dry, res, before, after))
+	return err
+}
+
+// copyDB copies the database at path (if there is one) into dir for a dry
+// run; it returns the copy's path.
+func copyDB(ctx context.Context, path, dir string) (string, error) {
+	copyPath := filepath.Join(dir, "allmend.db")
+	if _, err := os.Stat(path); err != nil {
+		return copyPath, nil // no database yet: the dry run starts empty
+	}
+	src, err := db.Open(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	_, err = src.ExecContext(ctx, `VACUUM main INTO ?`, copyPath)
+	_ = src.Close()
+	if err != nil {
+		return "", fmt.Errorf("copy database: %w", err)
+	}
+	return copyPath, nil
+}
+
+// migrateReport lists the applied steps and the row counts before and after.
+func migrateReport(dry bool, res db.Result, before, after map[string]int) string {
 	var w strings.Builder
 	if dry {
 		fmt.Fprintln(&w, "DRY RUN — nothing was changed.")
@@ -297,8 +313,7 @@ func migrate(dry bool) error {
 	for _, k := range db.SortedKeys(before, after) {
 		fmt.Fprintf(&w, "%-40s %10s %10s\n", k, count(before, k), count(after, k))
 	}
-	_, err = os.Stdout.WriteString(w.String())
-	return err
+	return w.String()
 }
 
 func count(m map[string]int, k string) string {
