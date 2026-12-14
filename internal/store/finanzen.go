@@ -117,7 +117,7 @@ func scanSecurity(row scanner) (finanzen.Security, error) {
 	return s, times(&s.CreatedAt, &s.UpdatedAt, c, u)
 }
 
-func (r *Finanzen) weights(ctx context.Context, q string, arg string) (map[string][]finanzen.Weight, error) {
+func (r *Finanzen) weights(ctx context.Context, q, arg string) (map[string][]finanzen.Weight, error) {
 	rows, err := r.s.db.QueryContext(ctx, q, arg)
 	if err != nil {
 		return nil, err
