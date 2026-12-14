@@ -89,6 +89,24 @@ func (s *Server) offlineRoutes(mux *http.ServeMux) {
 // replay guards requests from the outbox: only the listed forms, only for
 // the account that made them, and never twice (the key is remembered after
 // the redirect that ends a successful POST).
+// answeredBefore answers a request whose key was applied already (again
+// with its redirect) or belongs to another account; true if it answered.
+func (s *Server) answeredBefore(w http.ResponseWriter, r *http.Request, accountID, key string) bool {
+	prev, err := s.Offline.Applied(r.Context(), accountID, key)
+	switch {
+	case err == nil:
+		// prev.Location came from our own redirect (offline.Record checks it is a path).
+		http.Redirect(w, r, prev.Location, http.StatusSeeOther)
+	case errors.Is(err, offline.ErrForeign):
+		s.offlineError(w, r, http.StatusConflict, "Anderes Konto", "Dieser Eintrag wurde mit einem anderen Konto erfasst.")
+	case !errors.Is(err, offline.ErrNotFound):
+		s.fail(w, r, err)
+	default:
+		return false
+	}
+	return true
+}
+
 func (s *Server) replay(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key, owner := r.Header.Get(hdrKey), r.Header.Get(hdrAccount)
@@ -110,17 +128,7 @@ func (s *Server) replay(mux *http.ServeMux) http.Handler {
 			s.offlineError(w, r, http.StatusConflict, "Anderes Konto", "Dieser Eintrag wurde mit einem anderen Konto erfasst.")
 			return
 		}
-		prev, err := s.Offline.Applied(r.Context(), a.ID, key)
-		switch {
-		case err == nil:
-			// prev.Location came from our own redirect (offline.Record checks it is a path).
-			http.Redirect(w, r, prev.Location, http.StatusSeeOther)
-			return
-		case errors.Is(err, offline.ErrForeign):
-			s.offlineError(w, r, http.StatusConflict, "Anderes Konto", "Dieser Eintrag wurde mit einem anderen Konto erfasst.")
-			return
-		case !errors.Is(err, offline.ErrNotFound):
-			s.fail(w, r, err)
+		if s.answeredBefore(w, r, a.ID, key) {
 			return
 		}
 		mux.ServeHTTP(&replayWriter{ResponseWriter: w, done: func(location string) {
