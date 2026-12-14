@@ -157,22 +157,26 @@ func skipValue(dec *json.Decoder) error {
 }
 
 type rawSegment struct {
-	StartTime    string `json:"startTime"`
-	EndTime      string `json:"endTime"`
-	TimelinePath *[]struct {
-		Point  string          `json:"point"`
-		Time   string          `json:"time"`
-		Offset json.RawMessage `json:"durationMinutesOffsetFromStartTime"` // number or string
-	} `json:"timelinePath"`
-	Visit *struct {
-		HierarchyLevel json.RawMessage `json:"hierarchyLevel"` // number or string
-		TopCandidate   *struct {
-			SemanticType  string          `json:"semanticType"`
-			PlaceLocation json.RawMessage `json:"placeLocation"` // {"latLng": "…"} or "geo:…"
-		} `json:"topCandidate"`
-	} `json:"visit"`
+	StartTime      string          `json:"startTime"`
+	EndTime        string          `json:"endTime"`
+	TimelinePath   *[]rawPathPoint `json:"timelinePath"`
+	Visit          *rawVisit       `json:"visit"`
 	Activity       json.RawMessage `json:"activity"`
 	TimelineMemory json.RawMessage `json:"timelineMemory"`
+}
+
+type rawPathPoint struct {
+	Point  string          `json:"point"`
+	Time   string          `json:"time"`
+	Offset json.RawMessage `json:"durationMinutesOffsetFromStartTime"` // number or string
+}
+
+type rawVisit struct {
+	HierarchyLevel json.RawMessage `json:"hierarchyLevel"` // number or string
+	TopCandidate   *struct {
+		SemanticType  string          `json:"semanticType"`
+		PlaceLocation json.RawMessage `json:"placeLocation"` // {"latLng": "…"} or "geo:…"
+	} `json:"topCandidate"`
 }
 
 func (s rawSegment) add(t *timelineReader) error {
@@ -199,49 +203,60 @@ func (s rawSegment) add(t *timelineReader) error {
 	t.seen(start)
 	switch {
 	case s.TimelinePath != nil:
-		for j, p := range *s.TimelinePath {
-			at, err := pathTime(start, p.Time, p.Offset)
-			if err != nil {
-				return fmt.Errorf("Punkt %d: %w", j+1, err)
-			}
-			lat, lon, err := parseLatLng(p.Point)
-			if err != nil {
-				return fmt.Errorf("Punkt %d: %w", j+1, err)
-			}
-			off := offsetMin(at)
-			t.seen(at)
-			if err := t.onPoint(Point{At: at.UTC(), Offset: &off, Day: localDay(at), Latitude: lat, Longitude: lon}); err != nil {
-				return sinkError{err}
-			}
-		}
+		return addPath(t, start, *s.TimelinePath)
 	case s.Visit != nil:
-		v := s.Visit
-		level, err := flexInt(v.HierarchyLevel)
-		if err != nil || level < 0 {
-			return errors.New("visit ohne gültiges hierarchyLevel")
-		}
-		if level > 0 {
-			return nil // a stay inside another one (e.g. a shop in a mall)
-		}
-		if v.TopCandidate == nil || v.TopCandidate.PlaceLocation == nil {
-			return errors.New("visit ohne topCandidate.placeLocation")
-		}
-		kind := semanticType(v.TopCandidate.SemanticType)
-		if !semanticRe.MatchString(kind) {
-			return fmt.Errorf("semanticType %q ungültig", v.TopCandidate.SemanticType)
-		}
-		loc, err := placeLocation(v.TopCandidate.PlaceLocation)
+		return addVisit(t, start, end, s.Visit)
+	}
+	return nil
+}
+
+// addPath adds the points of a timelinePath segment that starts at start.
+func addPath(t *timelineReader, start time.Time, path []rawPathPoint) error {
+	for j, p := range path {
+		at, err := pathTime(start, p.Time, p.Offset)
 		if err != nil {
-			return err
+			return fmt.Errorf("Punkt %d: %w", j+1, err)
 		}
-		lat, lon, err := parseLatLng(loc)
+		lat, lon, err := parseLatLng(p.Point)
 		if err != nil {
-			return err
+			return fmt.Errorf("Punkt %d: %w", j+1, err)
 		}
-		if err := t.onStay(Stay{Start: start.UTC(), End: end.UTC(), Offset: offsetMin(start), Day: localDay(start), EndDay: localDay(end.In(start.Location())),
-			Latitude: lat, Longitude: lon, SemanticType: kind}); err != nil {
+		off := offsetMin(at)
+		t.seen(at)
+		if err := t.onPoint(Point{At: at.UTC(), Offset: &off, Day: localDay(at), Latitude: lat, Longitude: lon}); err != nil {
 			return sinkError{err}
 		}
+	}
+	return nil
+}
+
+// addVisit adds a top-level visit as a stay; nested ones are skipped.
+func addVisit(t *timelineReader, start, end time.Time, v *rawVisit) error {
+	level, err := flexInt(v.HierarchyLevel)
+	if err != nil || level < 0 {
+		return errors.New("visit ohne gültiges hierarchyLevel")
+	}
+	if level > 0 {
+		return nil // a stay inside another one (e.g. a shop in a mall)
+	}
+	if v.TopCandidate == nil || v.TopCandidate.PlaceLocation == nil {
+		return errors.New("visit ohne topCandidate.placeLocation")
+	}
+	kind := semanticType(v.TopCandidate.SemanticType)
+	if !semanticRe.MatchString(kind) {
+		return fmt.Errorf("semanticType %q ungültig", v.TopCandidate.SemanticType)
+	}
+	loc, err := placeLocation(v.TopCandidate.PlaceLocation)
+	if err != nil {
+		return err
+	}
+	lat, lon, err := parseLatLng(loc)
+	if err != nil {
+		return err
+	}
+	if err := t.onStay(Stay{Start: start.UTC(), End: end.UTC(), Offset: offsetMin(start), Day: localDay(start), EndDay: localDay(end.In(start.Location())),
+		Latitude: lat, Longitude: lon, SemanticType: kind}); err != nil {
+		return sinkError{err}
 	}
 	return nil
 }
