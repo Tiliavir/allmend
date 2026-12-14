@@ -57,9 +57,6 @@ const versionTable = `CREATE TABLE IF NOT EXISTS schema_migrations (
 	applied_at TEXT    NOT NULL
 ) STRICT`
 
-// Migrate applies all pending migrations in one transaction. Before that it
-// writes a consistent copy of the database to BackupDir. Any error rolls the
-// transaction back; the database is then unchanged.
 // pendingSteps are the steps of ms after version current, in order.
 func pendingSteps(ms []Migration, current int) []Migration {
 	var pending []Migration
@@ -87,6 +84,9 @@ func applySteps(ctx context.Context, tx *sql.Tx, pending []Migration, env Migrat
 	return applied, nil
 }
 
+// Migrate applies all pending migrations in one transaction. Before that it
+// writes a consistent copy of the database to BackupDir. Any error rolls the
+// transaction back; the database is then unchanged.
 func Migrate(ctx context.Context, d *sql.DB, ms []Migration, opt Options) (Result, error) {
 	if err := validate(ms); err != nil {
 		return Result{}, err
