@@ -11,8 +11,6 @@ import (
 
 	"github.com/tiliavir/allmend/internal/account"
 	"github.com/tiliavir/allmend/internal/ausgaben"
-	"github.com/tiliavir/allmend/internal/db"
-	"github.com/tiliavir/allmend/internal/migrations"
 	"github.com/tiliavir/allmend/internal/store"
 )
 
@@ -235,40 +233,40 @@ func (c *newsCase) strangersAndStale(t *testing.T) {
 // visit per member; afterwards nothing changes unrecorded.
 func TestExpenseChangesMigration(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	ctx := context.Background()
-	d, err := db.Open(ctx, dir+"/allmend.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	opt := db.Options{BackupDir: dir + "/backup"}
-	all := migrations.All()
-	if _, err := db.Migrate(ctx, d, all[:15], opt); err != nil {
-		t.Fatal(err)
-	}
+	d, up := migratedTo(t, 15)
 	ts := "2026-01-01T00:00:00Z"
-	for _, q := range []string{
-		`INSERT INTO accounts (id, email, status, created_at, updated_at) VALUES ('a','a@example.org','active','` + ts + `','` + ts + `'), ('b','b@example.org','active','` + ts + `','` + ts + `')`,
-		`INSERT INTO expense_groups (id, name, created_by, created_at, updated_at) VALUES ('g','G','a','` + ts + `','` + ts + `')`,
+	execAll(t, d,
+		`INSERT INTO accounts (id, email, status, created_at, updated_at) VALUES ('a','a@example.org','active','`+ts+`','`+ts+`'), ('b','b@example.org','active','`+ts+`','`+ts+`')`,
+		`INSERT INTO expense_groups (id, name, created_by, created_at, updated_at) VALUES ('g','G','a','`+ts+`','`+ts+`')`,
 		`INSERT INTO expense_members (group_id, account_id, position) VALUES ('g','a',0), ('g','b',1)`,
 		`INSERT INTO expense_recurring (id, group_id, description, category, amount, currency, paid_by, day, next_date, version, created_by, created_at, updated_at)
-		 VALUES ('r','g','Strom','electricity',100,'EUR','a',1,'2026-02-01',3,'a','` + ts + `','2026-01-05T00:00:00Z')`,
+		 VALUES ('r','g','Strom','electricity',100,'EUR','a',1,'2026-02-01',3,'a','`+ts+`','2026-01-05T00:00:00Z')`,
 		`INSERT INTO expense_recurring_shares (recurring_id, group_id, account_id, amount) VALUES ('r','g','a',50), ('r','g','b',50)`,
 		`INSERT INTO expense_entries (id, group_id, kind, date, description, category, amount, currency, paid_by, recurring_id, version, created_by, created_at, updated_by, updated_at)
-		 VALUES ('e','g','ausgabe','2026-01-02','Markt','groceries',100,'EUR','a','r',2,'a','` + ts + `','b','2026-01-03T00:00:00Z')`,
+		 VALUES ('e','g','ausgabe','2026-01-02','Markt','groceries',100,'EUR','a','r',2,'a','`+ts+`','b','2026-01-03T00:00:00Z')`,
 		`INSERT INTO expense_shares (entry_id, group_id, account_id, amount) VALUES ('e','g','a',50), ('e','g','b',50)`,
 		`INSERT INTO expense_entries (id, group_id, kind, date, description, category, amount, currency, paid_by, version, created_by, created_at, updated_by, updated_at, deleted_at, deleted_by)
-		 VALUES ('x','g','zahlung','2026-01-02','','',70,'EUR','b',2,'b','` + ts + `','b','` + ts + `','2026-01-04T00:00:00Z','a')`,
+		 VALUES ('x','g','zahlung','2026-01-02','','',70,'EUR','b',2,'b','`+ts+`','b','`+ts+`','2026-01-04T00:00:00Z','a')`,
 		`INSERT INTO expense_shares (entry_id, group_id, account_id, amount) VALUES ('x','g','a',70)`,
-	} {
-		if _, err := d.ExecContext(ctx, q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
-	if _, err := db.Migrate(ctx, d, all, opt); err != nil {
+	)
+	if err := up(); err != nil {
 		t.Fatal(err)
 	}
+	checkChangeBaselines(t, d)
+	refused(t, d, "unrecorded update", `UPDATE expense_entries SET amount = 200, version = 3 WHERE id = 'e'`, "change not recorded")
+	refused(t, d, "unrecorded insert", `INSERT INTO expense_entries (id, group_id, kind, date, description, category, amount, currency, paid_by, version, created_by, created_at, updated_by, updated_at)
+		 VALUES ('n','g','ausgabe','2026-01-02','x','groceries',100,'EUR','a',1,'a','`+ts+`','a','`+ts+`')`, "change not recorded")
+	refused(t, d, "unrecorded end", `DELETE FROM expense_recurring WHERE id = 'r'`, "end not recorded")
+	refused(t, d, "rewrite history", `UPDATE expense_changes SET amount = 1`, "append-only")
+	refused(t, d, "delete history", `DELETE FROM expense_change_shares`, "append-only")
+	refused(t, d, "delete recurring history", `DELETE FROM expense_recurring_changes`, "append-only")
+	checkRecordedEnd(t, d)
+}
+
+// checkChangeBaselines: step 16 records every entry and recurring expense
+// as it is, and a visit for every member.
+func checkChangeBaselines(t *testing.T, d *sql.DB) {
+	t.Helper()
 	if got := strs(t, d, `SELECT entry_id || ' v' || version || ' ' || action || ' ' || account_id || ' ' || at FROM expense_changes ORDER BY entry_id`); !slices.Equal(got,
 		[]string{"e v2 baseline b 2026-01-03T00:00:00Z", "x v2 baseline a 2026-01-04T00:00:00Z"}) {
 		t.Errorf("entry baselines %v", got)
@@ -284,34 +282,23 @@ func TestExpenseChangesMigration(t *testing.T) {
 	if got := strs(t, d, `SELECT account_id || ' ' || (seen_at = opened_at) FROM expense_visits ORDER BY 1`); !slices.Equal(got, []string{"a 1", "b 1"}) {
 		t.Errorf("visits %v", got)
 	}
-	refused := func(name, q, msg string) {
-		t.Helper()
-		if _, err := d.ExecContext(ctx, q); err == nil || !strings.Contains(err.Error(), msg) {
-			t.Errorf("%s: not refused (%v)", name, err)
-		}
-	}
-	refused("unrecorded update", `UPDATE expense_entries SET amount = 200, version = 3 WHERE id = 'e'`, "change not recorded")
-	refused("unrecorded insert", `INSERT INTO expense_entries (id, group_id, kind, date, description, category, amount, currency, paid_by, version, created_by, created_at, updated_by, updated_at)
-		 VALUES ('n','g','ausgabe','2026-01-02','x','groceries',100,'EUR','a',1,'a','`+ts+`','a','`+ts+`')`, "change not recorded")
-	refused("unrecorded end", `DELETE FROM expense_recurring WHERE id = 'r'`, "end not recorded")
-	refused("rewrite history", `UPDATE expense_changes SET amount = 1`, "append-only")
-	refused("delete history", `DELETE FROM expense_change_shares`, "append-only")
-	refused("delete recurring history", `DELETE FROM expense_recurring_changes`, "append-only")
-	// A recorded end passes, and clearing recurring_id in its entries is no change of them.
+}
+
+// checkRecordedEnd: a recorded end passes, and clearing recurring_id in
+// its entries is no change of them.
+func checkRecordedEnd(t *testing.T, d *sql.DB) {
+	t.Helper()
+	ctx := context.Background()
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, q := range []string{
+	execAll(t, tx,
 		`INSERT INTO expense_recurring_changes (recurring_id, version, group_id, action, account_id, at, description, category, amount, currency, paid_by, day, next_date)
 		 VALUES ('r',4,'g','delete','b','2026-01-06T00:00:00Z','Strom','electricity',100,'EUR','a',1,'2026-02-01')`,
 		`DELETE FROM expense_recurring WHERE id = 'r'`,
-	} {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
+	)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
