@@ -82,6 +82,53 @@ type veloOverview struct {
 	CurYear   int
 }
 
+// yearParam is the year in ?jahr= (default: the first of years); false if
+// it is not one of years.
+func yearParam(r *http.Request, years []int) (int, bool) {
+	q := r.URL.Query().Get("jahr")
+	if q == "" {
+		return years[0], true
+	}
+	n, err := strconv.Atoi(q)
+	return n, err == nil && slices.Contains(years, n)
+}
+
+// bikeName is the name of bike id ("" for all bikes); false if unknown.
+func bikeName(bikes []velo.Bike, id string) (string, bool) {
+	if id == "" {
+		return "", true
+	}
+	i := slices.IndexFunc(bikes, func(b velo.Bike) bool { return b.ID == id })
+	if i < 0 {
+		return "", false
+	}
+	return bikes[i].Name, true
+}
+
+// yearComment renders the comment of year, if any.
+func yearComment(years []velo.YearRow, year int) (template.HTML, error) {
+	for _, y := range years {
+		if y.Year == year && y.Comment != "" {
+			res, err := markdown.Render(y.Comment, markdown.Tasks{})
+			return res.HTML, err
+		}
+	}
+	return "", nil
+}
+
+// setGoal fills the month goal ring.
+func (d *veloOverview) setGoal() {
+	if !d.ShowGoal {
+		return
+	}
+	d.MonthName = velo.MonthNames[d.GoalMonth-1]
+	if d.Goal > 0 {
+		d.GoalPct = int(d.MonthKm / d.Goal * 100)
+		const circ = 2 * 3.14159265 * 52
+		d.GoalDash = fmt.Sprintf("%.1f %.1f", circ*min(d.MonthKm/d.Goal, 1), circ)
+	}
+}
+
 func (s *Server) veloOverview(w http.ResponseWriter, r *http.Request, a account.Account) {
 	ctx := r.Context()
 	years, err := s.Velo.Years(ctx, a)
@@ -89,14 +136,10 @@ func (s *Server) veloOverview(w http.ResponseWriter, r *http.Request, a account.
 		s.fail(w, r, err)
 		return
 	}
-	year := years[0]
-	if q := r.URL.Query().Get("jahr"); q != "" {
-		n, err := strconv.Atoi(q)
-		if err != nil || !slices.Contains(years, n) {
-			s.status(w, r, http.StatusNotFound)
-			return
-		}
-		year = n
+	year, ok := yearParam(r, years)
+	if !ok {
+		s.status(w, r, http.StatusNotFound)
+		return
 	}
 	bikes, err := s.Velo.Bikes(ctx, a)
 	if err != nil {
@@ -104,37 +147,20 @@ func (s *Server) veloOverview(w http.ResponseWriter, r *http.Request, a account.
 		return
 	}
 	d := veloOverview{YearList: years, Bikes: bikes, BikeID: r.URL.Query().Get("velo"), CurYear: s.Velo.Today().Year()}
-	if d.BikeID != "" {
-		i := slices.IndexFunc(bikes, func(b velo.Bike) bool { return b.ID == d.BikeID })
-		if i < 0 {
-			s.status(w, r, http.StatusNotFound)
-			return
-		}
-		d.BikeName = bikes[i].Name
+	if d.BikeName, ok = bikeName(bikes, d.BikeID); !ok {
+		s.status(w, r, http.StatusNotFound)
+		return
 	}
 	if d.Overview, err = s.Velo.Overview(ctx, a, year, d.BikeID); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	d.DeltaKm = d.Stats.Km - d.Previous.Km
-	for _, y := range d.Years {
-		if y.Year == year && y.Comment != "" {
-			res, err := markdown.Render(y.Comment, markdown.Tasks{})
-			if err != nil {
-				s.fail(w, r, err)
-				return
-			}
-			d.Comment = res.HTML
-		}
+	if d.Comment, err = yearComment(d.Years, year); err != nil {
+		s.fail(w, r, err)
+		return
 	}
-	if d.ShowGoal {
-		d.MonthName = velo.MonthNames[d.GoalMonth-1]
-		if d.Goal > 0 {
-			d.GoalPct = int(d.MonthKm / d.Goal * 100)
-			const circ = 2 * 3.14159265 * 52
-			d.GoalDash = fmt.Sprintf("%.1f %.1f", circ*min(d.MonthKm/d.Goal, 1), circ)
-		}
-	}
+	d.setGoal()
 	d.HeatWeeks = (len(d.Heat) + 6) / 7
 	// html/template marshals this to JSON inside the application/json block.
 	d.Chart = map[string]any{"year": year, "this": d.CumThis, "prev": d.CumPrev}
