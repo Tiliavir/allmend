@@ -3,14 +3,9 @@ package store_test
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/tiliavir/allmend/internal/db"
-	"github.com/tiliavir/allmend/internal/migrations"
 )
 
 // v15Setup migrates to v14 and stores pages; each page is
@@ -18,55 +13,47 @@ import (
 // comma-separated lists.
 func v15Setup(t *testing.T, pages ...string) (*sql.DB, func() error) {
 	t.Helper()
-	dir := t.TempDir()
-	ctx := context.Background()
-	d, err := db.Open(ctx, filepath.Join(dir, "allmend.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	opt := db.Options{BackupDir: filepath.Join(dir, "backup")}
-	all := migrations.All()
-	if _, err := db.Migrate(ctx, d, all[:14], opt); err != nil {
-		t.Fatal(err)
-	}
+	d, up := migratedTo(t, 14)
 	now := "2026-01-01T00:00:00Z"
 	for _, a := range []string{"anna", "ben", "mia"} {
-		if _, err := d.ExecContext(ctx, `INSERT INTO accounts (id, email, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)`, a, a+"@example.org", now, now); err != nil {
+		if _, err := d.ExecContext(context.Background(), `INSERT INTO accounts (id, email, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)`, a, a+"@example.org", now, now); err != nil {
 			t.Fatal(err)
 		}
-	}
-	list := func(s string) []string {
-		if s == "-" {
-			return nil
-		}
-		return strings.Split(s, ",")
 	}
 	for i, spec := range pages {
-		f := strings.Fields(spec)
-		var parent any
-		if f[1] != "-" {
-			parent = f[1]
-		}
-		if _, err := d.ExecContext(ctx, `INSERT INTO pages (id, slug, parent_id, position, title, body, version, owner_id, read_all, write_all, created_at, updated_at, updated_by)
+		insertV14Page(t, d, i, strings.Fields(spec))
+	}
+	return d, up
+}
+
+// insertV14Page stores page f (fields as in v15Setup) at position i.
+func insertV14Page(t *testing.T, d *sql.DB, i int, f []string) {
+	t.Helper()
+	ctx := context.Background()
+	now := "2026-01-01T00:00:00Z"
+	var parent any
+	if f[1] != "-" {
+		parent = f[1]
+	}
+	if _, err := d.ExecContext(ctx, `INSERT INTO pages (id, slug, parent_id, position, title, body, version, owner_id, read_all, write_all, created_at, updated_at, updated_by)
 VALUES (?, ?, ?, ?, ?, '', 1, ?, ?, ?, ?, ?, ?)`, f[0], f[0], parent, i, f[0], f[2], f[3], f[4], now, now, f[2]); err != nil {
-			t.Fatal(err)
-		}
-		for kind, ids := range map[string][]string{"read": list(f[5]), "write": list(f[6])} {
-			for _, id := range ids {
-				if _, err := d.ExecContext(ctx, `INSERT INTO page_access (page_id, account_id, kind) VALUES (?, ?, ?)`, f[0], id, kind); err != nil {
-					t.Fatal(err)
-				}
+		t.Fatal(err)
+	}
+	for kind, ids := range map[string][]string{"read": idList(f[5]), "write": idList(f[6])} {
+		for _, id := range ids {
+			if _, err := d.ExecContext(ctx, `INSERT INTO page_access (page_id, account_id, kind) VALUES (?, ?, ?)`, f[0], id, kind); err != nil {
+				t.Fatal(err)
 			}
 		}
 	}
-	runs := 0
-	return d, func() error {
-		runs++ // one backup per run, also within the same second
-		opt.BackupDir = filepath.Join(dir, "backup", strconv.Itoa(runs))
-		_, err := db.Migrate(ctx, d, all, opt)
-		return err
+}
+
+// idList reads "a,b" ("-" for none).
+func idList(s string) []string {
+	if s == "-" {
+		return nil
 	}
+	return strings.Split(s, ",")
 }
 
 func rights(t *testing.T, d *sql.DB) []string {
