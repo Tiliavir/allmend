@@ -426,7 +426,6 @@ func (s *seeder) schiffe(ctx context.Context, f *family) error {
 	return s.game(ctx, f.ben, f.anna, schiffe.Mines, 14)
 }
 
-// game plays turns (−1: until the end) with random but legal shots.
 // randomShots are as many random cells as p may fire at, none shot at,
 // blocked or part of a sunk ship (also ships lost on a mine).
 func (s *seeder) randomShots(g schiffe.Game, p string) [][2]int {
@@ -463,6 +462,7 @@ func firstAfloat(g schiffe.Game, p string) int {
 	return schiffe.NoShip
 }
 
+// game plays turns (−1: until the end) with random but legal shots.
 func (s *seeder) game(ctx context.Context, a, b account.Account, v schiffe.Variant, turns int) error {
 	g, err := s.Schiffe.Challenge(ctx, a, b.ID, v, false, true)
 	if err != nil {

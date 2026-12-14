@@ -126,7 +126,6 @@ func exportData(t *testing.T, path string) (map[string]string, string) {
 // the module decides what that account may see (ADR services-only).
 var ownedModules = []string{"velo", "finanzen", "commute", "places", "ausgaben", "schiffe", "pages"}
 
-// TestServicesTakeTheActingAccount checks ownedModules.
 // serviceType is the package-level type Service defined in info, or nil.
 func serviceType(info *types.Info) *types.Named {
 	for _, obj := range info.Defs {
@@ -150,6 +149,7 @@ func actsAs(fn *types.Func) bool {
 	return sig.Params().Len() >= 2 && types.TypeString(sig.Params().At(1).Type(), nil) == mod+"internal/account.Account"
 }
 
+// TestServicesTakeTheActingAccount checks ownedModules.
 func TestServicesTakeTheActingAccount(t *testing.T) {
 	t.Parallel()
 	if len(ownedModules) != len(account.Modules) {
