@@ -144,6 +144,7 @@ async function precachePage(cache, path) {
 // connection. It stops when step returns false.
 async function inOrder(items, step) {
   for (const item of items) {
+    // biome-ignore lint/performance/noAwaitInLoops: sequential on purpose, see above
     if ((await step(item)) === false) return; // NOSONAR: sequential on purpose, see above
   }
 }

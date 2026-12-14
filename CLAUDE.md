@@ -8,7 +8,8 @@ docs and issues; a new term or a conflict goes there in the same change.
 ## Non-negotiables
 
 - **No data loss.** Schema changes only as a new step in
-  `internal/migrations` (never edit a released step). Every step runs in the
+  `internal/migrations` (never edit a released step, not even for a lint or
+  Sonar finding: accept such findings in Sonar as "won't fix"). Every step runs in the
   one migration transaction after the automatic backup. Test the step with
   `allmend migrate --dry-run` against a copy of real data before release.
 - **No data leak.** Owned rows carry `owner_id`; repositories filter by the
