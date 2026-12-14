@@ -174,7 +174,6 @@ func (a *AlphaVantage) Profile(ctx context.Context, symbol, kind string) ([]fina
 	return ParseETFProfile(m)
 }
 
-// ParseETFProfile reads "sectors" and "holdings" of an ETF_PROFILE response.
 // optionalField decodes m[key] into v if it is there.
 func optionalField(m map[string]json.RawMessage, key string, v any) error {
 	raw, ok := m[key]
@@ -187,6 +186,7 @@ func optionalField(m map[string]json.RawMessage, key string, v any) error {
 	return nil
 }
 
+// ParseETFProfile reads "sectors" and "holdings" of an ETF_PROFILE response.
 func ParseETFProfile(m map[string]json.RawMessage) ([]finanzen.Weight, error) {
 	var sectors []struct {
 		Sector string `json:"sector"`

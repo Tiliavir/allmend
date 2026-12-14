@@ -86,9 +86,17 @@ func (s *Server) offlineRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /offline/{art}", s.auth(s.offlineStatus))
 }
 
-// replay guards requests from the outbox: only the listed forms, only for
-// the account that made them, and never twice (the key is remembered after
-// the redirect that ends a successful POST).
+// recordReplay records where an applied request redirected to. Not in the
+// handler's transaction: a crash right then lets the entry be applied again
+// (accepted, #24).
+func (s *Server) recordReplay(r *http.Request, accountID, key, pattern string) func(location string) {
+	return func(location string) {
+		if err := s.Offline.Record(r.Context(), accountID, key, pattern, location); err != nil {
+			slog.Error("record offline request", "account", accountID, "route", pattern, "err", err)
+		}
+	}
+}
+
 // answeredBefore answers a request whose key was applied already (again
 // with its redirect) or belongs to another account; true if it answered.
 func (s *Server) answeredBefore(w http.ResponseWriter, r *http.Request, accountID, key string) bool {
@@ -107,6 +115,9 @@ func (s *Server) answeredBefore(w http.ResponseWriter, r *http.Request, accountI
 	return true
 }
 
+// replay guards requests from the outbox: only the listed forms, only for
+// the account that made them, and never twice (the key is remembered after
+// the redirect that ends a successful POST).
 func (s *Server) replay(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key, owner := r.Header.Get(hdrKey), r.Header.Get(hdrAccount)
@@ -131,13 +142,7 @@ func (s *Server) replay(mux *http.ServeMux) http.Handler {
 		if s.answeredBefore(w, r, a.ID, key) {
 			return
 		}
-		mux.ServeHTTP(&replayWriter{ResponseWriter: w, done: func(location string) {
-			// Not in the handler's transaction: a crash right here lets the
-			// entry be applied again (accepted, #24).
-			if err := s.Offline.Record(r.Context(), a.ID, key, pattern, location); err != nil {
-				slog.Error("record offline request", "account", a.ID, "route", pattern, "err", err)
-			}
-		}}, r)
+		mux.ServeHTTP(&replayWriter{ResponseWriter: w, done: s.recordReplay(r, a.ID, key, pattern)}, r)
 	})
 }
 

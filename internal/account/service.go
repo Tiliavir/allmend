@@ -80,8 +80,6 @@ type GoogleIdentity struct {
 	EmailVerified        bool
 }
 
-// LoginGoogle maps a verified Google identity to an account. An invited
-// account is bound to the Google subject on its first login.
 // googleAccount is the account of the Google identity: linked by its
 // subject, or else by its e-mail address if that account has no Google
 // link yet (the link is set on the returned account).
@@ -107,6 +105,8 @@ func (s *Service) googleAccount(ctx context.Context, g GoogleIdentity) (Account,
 	return a, nil
 }
 
+// LoginGoogle maps a verified Google identity to an account. An invited
+// account is bound to the Google subject on its first login.
 func (s *Service) LoginGoogle(ctx context.Context, g GoogleIdentity) (Account, error) {
 	if g.Subject == "" || !g.EmailVerified {
 		return Account{}, ErrLoginFailed
