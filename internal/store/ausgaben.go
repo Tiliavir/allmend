@@ -179,52 +179,57 @@ func (r *Ausgaben) entries(ctx context.Context, member, groupID, entryID string)
 	if err != nil {
 		return nil, fmt.Errorf("store.Ausgaben entries: %w", err)
 	}
+	out, err := scanEntries(rows)
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	return out, r.addShares(ctx, groupID, out)
+}
+
+func scanEntries(rows *sql.Rows) ([]ausgaben.Entry, error) {
+	defer func() { _ = rows.Close() }()
 	var out []ausgaben.Entry
-	idx := map[string]int{}
 	for rows.Next() {
 		var e ausgaben.Entry
 		var paid, rec sql.NullString
 		var c, u string
 		if err := rows.Scan(&e.ID, &e.GroupID, &e.Kind, &e.Date, &e.Description, &e.Category, &e.Amount, &e.Currency, &paid, &rec, &e.Version, &e.CreatedBy, &c, &e.UpdatedBy, &u); err != nil {
-			_ = rows.Close()
 			return nil, err
 		}
 		e.PaidBy, e.RecurringID = paid.String, rec.String
-		if e.CreatedAt, err = parseTime(c); err == nil {
-			e.UpdatedAt, err = parseTime(u)
-		}
-		if err != nil {
-			_ = rows.Close()
+		if err := times(&e.CreatedAt, &e.UpdatedAt, c, u); err != nil {
 			return nil, err
 		}
-		idx[e.ID] = len(out)
 		out = append(out, e)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if len(out) == 0 {
-		return out, nil
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// addShares loads the shares of the group's entries into es, in member order.
+func (r *Ausgaben) addShares(ctx context.Context, groupID string, es []ausgaben.Entry) error {
+	idx := map[string]int{}
+	for i, e := range es {
+		idx[e.ID] = i
 	}
 	sh, err := r.s.db.QueryContext(ctx, `SELECT s.entry_id, s.account_id, s.amount FROM expense_shares s
 JOIN expense_entries e ON e.id = s.entry_id AND e.deleted_at IS NULL
 JOIN expense_members m ON m.group_id = s.group_id AND m.account_id = s.account_id
 WHERE s.group_id = ? ORDER BY m.position`, groupID)
 	if err != nil {
-		return nil, fmt.Errorf("store.Ausgaben shares: %w", err)
+		return fmt.Errorf("store.Ausgaben shares: %w", err)
 	}
 	defer func() { _ = sh.Close() }()
 	for sh.Next() {
 		var eid string
 		var s ausgaben.Share
 		if err := sh.Scan(&eid, &s.AccountID, &s.Amount); err != nil {
-			return nil, err
+			return err
 		}
 		if i, ok := idx[eid]; ok {
-			out[i].Shares = append(out[i].Shares, s)
+			es[i].Shares = append(es[i].Shares, s)
 		}
 	}
-	return out, sh.Err()
+	return sh.Err()
 }
 
 // Entries lists a group's entries that are not deleted, newest first.

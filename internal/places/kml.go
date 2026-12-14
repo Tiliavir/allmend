@@ -85,24 +85,8 @@ type kmlPlacemark struct {
 // are read in loc.
 func ParseKML(r io.Reader, loc *time.Location) (KMLTrip, error) {
 	k := &kmlReader{dec: xml.NewDecoder(r)}
-	for {
-		tok, err := k.dec.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return k.t, fmt.Errorf("Datei ist kein gültiges KML: %w", err)
-		}
-		switch e := tok.(type) {
-		case xml.StartElement:
-			if err := k.start(e); err != nil {
-				return k.t, err
-			}
-		case xml.EndElement:
-			if len(k.stack) > 0 {
-				k.stack = k.stack[:len(k.stack)-1]
-			}
-		}
+	if err := k.read(); err != nil {
+		return k.t, err
 	}
 	if len(k.t.Places) == 0 && len(k.t.Track) == 0 {
 		return k.t, errors.New("Datei enthält weder Orte (Point) noch einen Track")
@@ -112,6 +96,27 @@ func ParseKML(r io.Reader, loc *time.Location) (KMLTrip, error) {
 	}
 	k.t.DateFrom, k.t.DateTo = trackDates(k.t.Track, loc)
 	return k.t, nil
+}
+
+// read walks the document; see start.
+func (k *kmlReader) read() error {
+	for {
+		tok, err := k.dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("Datei ist kein gültiges KML: %w", err)
+		}
+		switch e := tok.(type) {
+		case xml.StartElement:
+			if err := k.start(e); err != nil {
+				return err
+			}
+		case xml.EndElement:
+			k.stack = k.stack[:max(len(k.stack)-1, 0)]
+		}
+	}
 }
 
 // kmlReader is the state of ParseKML: the trip so far, the open elements
@@ -214,14 +219,9 @@ func (t *KMLTrip) addGeometry(n int, pm kmlPlacemark, g kmlGeometry) error {
 		}
 	}
 	for _, l := range g.Lines {
-		pts, err := kmlCoordList(l.Coordinates)
-		if err != nil {
+		if err := t.addLine(l.Coordinates); err != nil {
 			return err
 		}
-		if len(pts) < 2 {
-			return errors.New("LineString braucht mindestens zwei Koordinaten")
-		}
-		t.Track = append(t.Track, pts...)
 	}
 	for _, tr := range g.Tracks {
 		pts, err := gxTrack(tr.Whens, tr.Coords)
@@ -235,6 +235,19 @@ func (t *KMLTrip) addGeometry(n int, pm kmlPlacemark, g kmlGeometry) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// addLine adds a LineString (two coordinates at least) to the track.
+func (t *KMLTrip) addLine(coords string) error {
+	pts, err := kmlCoordList(coords)
+	if err != nil {
+		return err
+	}
+	if len(pts) < 2 {
+		return errors.New("LineString braucht mindestens zwei Koordinaten")
+	}
+	t.Track = append(t.Track, pts...)
 	return nil
 }
 
