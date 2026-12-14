@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -102,6 +101,20 @@ func (s *Server) readers(r *http.Request, a account.Account, m account.Module, c
 	return out, name, nil
 }
 
+// setYear shows year y: computed values and one row per kind of day.
+func (d *awData) setYear(y commute.Year) {
+	v := commute.Compute(y)
+	d.View = &v
+	for _, row := range awRows {
+		ar := awRow{Key: row.Key, Label: row.Label}
+		for i := range y.Months {
+			ar.Values = append(ar.Values, *row.get(&y.Months[i]))
+		}
+		ar.Total = *row.get(&v.Totals)
+		d.Rows = append(d.Rows, ar)
+	}
+}
+
 func (s *Server) awOverview(w http.ResponseWriter, r *http.Request, a account.Account) {
 	owner := r.URL.Query().Get("person")
 	if owner == "" {
@@ -123,30 +136,17 @@ func (s *Server) awOverview(w http.ResponseWriter, r *http.Request, a account.Ac
 	}
 	d := awData{People: people, Person: name, PersonID: owner, Own: owner == a.ID, Years: years, Months: monthShort[:]}
 	if len(years) > 0 {
-		d.Selected = years[0]
-		if q := r.URL.Query().Get("jahr"); q != "" {
-			n, err := strconv.Atoi(q)
-			if err != nil || !slices.Contains(years, n) {
-				s.status(w, r, http.StatusNotFound)
-				return
-			}
-			d.Selected = n
+		var ok bool
+		if d.Selected, ok = yearParam(r, years); !ok {
+			s.status(w, r, http.StatusNotFound)
+			return
 		}
 		y, err := s.Commute.Year(r.Context(), a, owner, d.Selected)
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		v := commute.Compute(y)
-		d.View = &v
-		for _, row := range awRows {
-			ar := awRow{Key: row.Key, Label: row.Label}
-			for i := range y.Months {
-				ar.Values = append(ar.Values, *row.get(&y.Months[i]))
-			}
-			ar.Total = *row.get(&v.Totals)
-			d.Rows = append(d.Rows, ar)
-		}
+		d.setYear(y)
 	}
 	s.render(w, r, http.StatusOK, "arbeitswege/overview", Page{Title: "Arbeitswege", Module: account.Arbeitswege, Data: d})
 }
