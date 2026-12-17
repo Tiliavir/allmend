@@ -139,7 +139,7 @@ label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-
 label.check { flex-direction: row; align-items: center; gap: 10px; font-weight: 400; min-height: 40px; }
 fieldset { border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px 16px; margin: 0; display: flex; flex-direction: column; gap: 4px; }
 legend { font-weight: 600; padding: 0 6px; }
-input[type="text"], input[type="email"], input[type="password"], input[type="url"], select, textarea {
+input[type="text"], input[type="email"], input[type="password"], input[type="url"], input[type="number"], select, textarea {
   font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--muted); border-radius: 10px;
   min-height: 44px; padding: 8px 12px; width: 100%;
 }
@@ -283,8 +283,72 @@ table.months thead th:first-child { text-align: left; }
 table.months td.total { font-weight: 700; }
 table.months tr.derived td, table.months tr.derived th { color: var(--muted); }
 table.months tr.strong td, table.months tr.strong th { font-weight: 700; border-top: 2px solid var(--border); }
-table.months.form td { padding: 4px 3px; }
-table.months.form input { min-width: 56px; width: 100%; min-height: 40px; padding: 6px; text-align: right; }
+
+/* Tables wider than the screen: the row headers stay left while scrolling
+   right; on phones they show their short form (partial "rowlabel"). */
+.table-wrap tbody th[scope="row"], .table-wrap tfoot th[scope="row"],
+.table-wrap table:has(tbody th[scope="row"]) thead th:first-child {
+  position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: inset -1px 0 0 var(--border);
+}
+/* covers the padding of a .card.table-wrap, where scrolled cells would
+   show left of the sticky column (cells paint no outer box-shadow) */
+.table-wrap tbody th[scope="row"]::before, .table-wrap tfoot th[scope="row"]::before,
+.table-wrap table:has(tbody th[scope="row"]) thead th:first-child::before, .aw-head span::before {
+  content: ""; position: absolute; top: -1px; bottom: -1px; right: 100%; width: 24px; background: var(--surface);
+}
+.table-wrap :where(tbody th[scope="row"]) { font-size: inherit; color: inherit; font-weight: inherit; }
+abbr.lbl-short { text-decoration: none; }
+.lbl-short, .lbl-legend { display: none; }
+@media (max-width: 640px) {
+  .lbl-long { display: none; }
+  .lbl-short { display: inline; }
+  .lbl-legend { display: block; }
+  .table-wrap tbody th[scope="row"] { max-width: 40vw; white-space: normal; }
+}
+
+/* Arbeitswege form: a table of months on wide screens, on phones one month
+   at a time picked by a radio (the radios belong to the empty form
+   #aw-monat, so they are never submitted). */
+.aw-pick, .aw-hint { display: none; }
+.aw-grid {
+  display: grid; grid-template-columns: max-content repeat(12, minmax(56px, 1fr)); grid-template-rows: repeat(10, auto);
+  grid-auto-flow: column; gap: 6px; font-variant-numeric: tabular-nums;
+}
+.aw-head, .aw-month, .aw-month label { display: contents; }
+.aw-month { border: 0; margin: 0; padding: 0; min-width: 0; }
+.aw-mh { padding: 0; }
+.aw-head span, .aw-mh { font-size: 13px; color: var(--muted); font-weight: 600; align-self: center; }
+.aw-mh { text-align: right; }
+.aw-head span + span { font-size: 14px; color: var(--text); padding-right: 8px; }
+.aw-head span { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.aw-month label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.aw-grid input { min-width: 56px; width: 100%; min-height: 40px; padding: 6px; text-align: right; }
+@media (max-width: 640px) {
+  .aw-pick { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  .aw-pick input { position: absolute; opacity: 0; pointer-events: none; }
+  .aw-pick label {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 44px;
+    border: 1px solid var(--border); border-radius: 10px; font-size: 14px; line-height: 1.1; cursor: pointer;
+  }
+  .aw-pick small { font-size: 11px; color: var(--muted); }
+  .aw-pick input:checked + label { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .aw-pick input:checked + label small { color: inherit; }
+  .aw-pick input:focus-visible + label { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .aw-hint { display: block; }
+  .aw-grid { display: block; }
+  .aw-head, .aw-month { display: none; }
+  .aw-month label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  .aw-month label > span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+  .aw-mh { display: none; }
+  .aw-days:has(#aw-m0:checked) .aw-month[data-m="0"], .aw-days:has(#aw-m1:checked) .aw-month[data-m="1"],
+  .aw-days:has(#aw-m2:checked) .aw-month[data-m="2"], .aw-days:has(#aw-m3:checked) .aw-month[data-m="3"],
+  .aw-days:has(#aw-m4:checked) .aw-month[data-m="4"], .aw-days:has(#aw-m5:checked) .aw-month[data-m="5"],
+  .aw-days:has(#aw-m6:checked) .aw-month[data-m="6"], .aw-days:has(#aw-m7:checked) .aw-month[data-m="7"],
+  .aw-days:has(#aw-m8:checked) .aw-month[data-m="8"], .aw-days:has(#aw-m9:checked) .aw-month[data-m="9"],
+  .aw-days:has(#aw-m10:checked) .aw-month[data-m="10"], .aw-days:has(#aw-m11:checked) .aw-month[data-m="11"] {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  }
+}
 
 /* ── Velo ───────────────────────────────────────────── */
 .subnav { display: flex; gap: 4px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
@@ -313,7 +377,7 @@ svg.ring { width: 140px; height: 140px; }
 .h2 { background: color-mix(in srgb, var(--accent) 52%, var(--surface)); }
 .h3 { background: color-mix(in srgb, var(--accent) 76%, var(--surface)); }
 .h4 { background: var(--accent); }
-table.months tr.current th, table.months tr.current td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+table.months tr.current th, table.months tr.current td { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 tfoot th, tfoot td { border-top: 2px solid var(--border); border-bottom: 0; }
 .module .row b { font: 21px var(--head); }

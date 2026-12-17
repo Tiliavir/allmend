@@ -25,16 +25,17 @@
 <table class="months">
 <thead><tr><th scope="col">{{.Year.Year}}</th>{{range $d.Months}}<th scope="col">{{.}}</th>{{end}}<th scope="col">Σ</th></tr></thead>
 <tbody>
-{{range $d.Rows}}<tr><th scope="row">{{.Label}}</th>{{range .Values}}<td>{{num .}}</td>{{end}}<td class="total">{{num .Total}}</td></tr>
+{{range $d.Rows}}<tr><th scope="row">{{template "rowlabel" (dict "L" .Label "S" .Short)}}</th>{{range .Values}}<td>{{num .}}</td>{{end}}<td class="total">{{num .Total}}</td></tr>
 {{end}}
-<tr class="derived"><th scope="row">Homeoffice %</th>{{range .Derived}}<td>{{pct .HomeOfficePct}}</td>{{end}}<td class="total">{{pct .TotalHomeOfficePct}}</td></tr>
-<tr class="derived"><th scope="row">km Auto</th>{{range .Derived}}<td>{{if .KmCar}}{{num1 .KmCar}}{{else}}–{{end}}</td>{{end}}<td class="total">{{num1 .TotalKmCar}}</td></tr>
-<tr class="derived"><th scope="row">km Zug</th>{{range .Derived}}<td>{{if .KmTrain}}{{num1 .KmTrain}}{{else}}–{{end}}</td>{{end}}<td class="total">{{num1 .TotalKmTrain}}</td></tr>
-<tr class="derived"><th scope="row">km Velo</th>{{range .Derived}}<td>{{if .KmBike}}{{num1 .KmBike}}{{else}}–{{end}}</td>{{end}}<td class="total">{{num1 .TotalKmBike}}</td></tr>
-<tr class="derived"><th scope="row">Kontrolle</th>{{range .Derived}}<td>{{if .Check}}✓{{else}}<span class="bad" title="Erfasste Tage ≠ Arbeitstage">✗</span>{{end}}</td>{{end}}<td class="total">{{if .AllChecksOK}}✓{{else}}<span class="bad">✗</span>{{end}}</td></tr>
-<tr class="strong"><th scope="row">Pendlerpauschale</th>{{range .Derived}}<td>{{if .PendlerCents}}{{eur .PendlerCents}}{{else}}–{{end}}</td>{{end}}<td class="total">{{eur .TotalPendlerCents}}</td></tr>
+<tr class="derived"><th scope="row">{{template "rowlabel" (dict "L" "Homeoffice %" "S" "HO %")}}</th>{{range .Derived}}<td>{{pct .HomeOfficePct}}</td>{{end}}<td class="total">{{pct .TotalHomeOfficePct}}</td></tr>
+<tr class="derived"><th scope="row">{{template "rowlabel" (dict "L" "km Auto" "S" "km A")}}</th>{{range .Derived}}<td>{{if .KmCar}}{{num1 .KmCar}}{{else}}–{{end}}</td>{{end}}<td class="total">{{num1 .TotalKmCar}}</td></tr>
+<tr class="derived"><th scope="row">{{template "rowlabel" (dict "L" "km Zug" "S" "km Z")}}</th>{{range .Derived}}<td>{{if .KmTrain}}{{num1 .KmTrain}}{{else}}–{{end}}</td>{{end}}<td class="total">{{num1 .TotalKmTrain}}</td></tr>
+<tr class="derived"><th scope="row">{{template "rowlabel" (dict "L" "km Velo" "S" "km V")}}</th>{{range .Derived}}<td>{{if .KmBike}}{{num1 .KmBike}}{{else}}–{{end}}</td>{{end}}<td class="total">{{num1 .TotalKmBike}}</td></tr>
+<tr class="derived"><th scope="row">{{template "rowlabel" (dict "L" "Kontrolle" "S" "Ktr.")}}</th>{{range .Derived}}<td>{{if .Check}}✓{{else}}<span class="bad" title="Erfasste Tage ≠ Arbeitstage">✗</span>{{end}}</td>{{end}}<td class="total">{{if .AllChecksOK}}✓{{else}}<span class="bad">✗</span>{{end}}</td></tr>
+<tr class="strong"><th scope="row">{{template "rowlabel" (dict "L" "Pendlerpauschale" "S" "Pausch.")}}</th>{{range .Derived}}<td>{{if .PendlerCents}}{{eur .PendlerCents}}{{else}}–{{end}}</td>{{end}}<td class="total">{{eur .TotalPendlerCents}}</td></tr>
 </tbody></table>
 </div>
+<p class="muted small lbl-legend">{{range $d.Rows}}{{if ne .Label .Short}}{{.Short}} = {{.Label}} · {{end}}{{end}}km A/Z/V = km Auto/Zug/Velo · Ktr. = Kontrolle · Pausch. = Pendlerpauschale</p>
 <p class="muted small">Einfache Entfernung: Auto {{num .CarDistKm}} km + Zug {{num .TrainDistKm}} km, Velo {{num .BikeDistKm}} km; km-Zeilen zählen Hin- und Rückweg.
 Pauschale auf volle km (einfach): Auto+Zug {{num .BaseCarTrainKm}} km, Velo {{num .BaseBikeKm}} km.
 Satz {{.Year.Year}}: {{if eq .RateLow .RateHigh}}{{num .RateLow}} ct/km ab dem ersten km{{else}}{{num .RateLow}} ct/km bis {{num .Threshold}} km, {{num .RateHigh}} ct/km darüber{{end}}, je Fahrttag.</p>

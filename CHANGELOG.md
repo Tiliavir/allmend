@@ -4,6 +4,19 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/en/1.
 versions: [Semantic Versioning](https://semver.org/). Releasing is described in
 [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## [0.18.0] - 2026-12-17
+
+### Changed
+
+- Phones: wide tables keep their row headers on the left while scrolling
+  right – Arbeitswege, Velo year comparison, Finanzen overview, Verlauf and
+  Wertpapiere. Arbeitswege shows short row labels there (Arb., Url., HO …)
+  with a legend below the table.
+- Arbeitswege form on phones: one month at a time, picked from a row of
+  month buttons marked ✓ or *prüfen*; all twelve months are still saved
+  together. Wide screens keep the table.
+- Number fields look like the other input fields.
+
 ## [0.17.1] - 2026-12-14
 
 ### Changed

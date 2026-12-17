@@ -93,3 +93,5 @@
 {{end}}</fieldset>
 {{end}}<p class="hint">Wer bearbeiten darf, darf auch lesen. Unterseiten mit mehr Lesern werden beim Speichern angepasst.</p>{{end}}
 {{define "pendingtour"}}<template data-pending-for="/velo/touren" data-pending-where="date^={{.}}"><tr class="pending"><td data-field="date">–</td><td><a data-pending-link data-field="title">Tour</a> <span class="badge pending-badge" data-pending-state></span></td><td>–</td><td class="num" data-field="km" data-format="num1">–</td><td class="num" data-field="hm">–</td></tr></template>{{end}}
+{{/* Row header in a scrolling table: full label, on phones the short one (CSS). */}}
+{{define "rowlabel"}}{{if eq .L .S}}{{.L}}{{else}}<span class="lbl-long">{{.L}}</span><abbr class="lbl-short" title="{{.L}}">{{.S}}</abbr>{{end}}{{end}}

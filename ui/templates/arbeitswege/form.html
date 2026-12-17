@@ -19,15 +19,18 @@
 <label>Grenze (km)<input type="number" name="threshold_km" step="1" min="0" value="{{inputp $d.Y.ThresholdKm}}"></label>
 </div>
 </details>
-<div class="card table-wrap">
-<table class="months form">
-<thead><tr><th scope="col">Tage</th>{{range $d.Months}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
-<tbody>
-{{range $r := $d.Rows}}<tr><th scope="row">{{$r.Label}}</th>{{range $i, $v := $r.Values}}<td><input type="number" name="{{$r.Key}}_{{$i}}" step="0.5" min="0" max="31" value="{{input $v}}" aria-label="{{$r.Label}} {{index $d.Months $i}}"></td>{{end}}</tr>
-{{end}}</tbody></table>
+<div class="card aw-days">
+<div class="aw-pick" role="radiogroup" aria-label="Monat">{{range $i, $m := $d.Months}}<input type="radio" form="aw-monat" name="monat" id="aw-m{{$i}}"{{if eq $i $d.Month}} checked{{end}}><label for="aw-m{{$i}}">{{$m}}<small>{{if index $d.Checked $i}}✓{{else}}prüfen{{end}}</small></label>{{end}}</div>
+<div class="table-wrap"><div class="aw-grid">
+<div class="aw-head" aria-hidden="true"><span>Tage</span>{{range $d.Rows}}<span>{{.Label}}</span>{{end}}</div>
+{{range $i, $m := $d.Months}}<fieldset class="aw-month" data-m="{{$i}}"><legend class="aw-mh">{{$m}}</legend>
+{{range $r := $d.Rows}}<label><span>{{$r.Label}}</span><input type="number" name="{{$r.Key}}_{{$i}}" step="0.5" min="0" max="31" value="{{input (index $r.Values $i)}}" aria-label="{{$r.Label}} {{$m}}"></label>{{end}}</fieldset>
+{{end}}</div></div>
+<p class="hint aw-hint">Gespeichert werden alle 12 Monate. »prüfen«: erfasste Tage ≠ Arbeitstage.</p>
 </div>
 <div class="actions"><button class="button" type="submit">Speichern</button></div>
 </form>
+<form id="aw-monat" hidden><button type="submit" disabled>Monat</button></form>
 {{if not $d.IsNew}}<details class="card">
 <summary>Jahr löschen</summary>
 <form class="stack" method="post" action="/arbeitswege/{{$d.Y.Year}}/loeschen">
