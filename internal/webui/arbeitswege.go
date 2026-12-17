@@ -25,27 +25,28 @@ func (s *Server) arbeitswegeRoutes(mux *http.ServeMux) {
 }
 
 // Row labels and accessors of the month table, in display order.
+// awRows are the kinds of day; Short is the row label on phones.
 var awRows = []struct {
-	Key, Label string
-	get        func(*commute.Month) *float64
+	Key, Label, Short string
+	get               func(*commute.Month) *float64
 }{
-	{"workdays", "Arbeitstage", func(m *commute.Month) *float64 { return &m.Workdays }},
-	{"holidays", "Urlaub", func(m *commute.Month) *float64 { return &m.Holidays }},
-	{"kurs", "Kurs", func(m *commute.Month) *float64 { return &m.Kurs }},
-	{"kompensation", "Kompensation", func(m *commute.Month) *float64 { return &m.Kompensation }},
-	{"unfall", "Unfall", func(m *commute.Month) *float64 { return &m.Unfall }},
-	{"krank", "Krank", func(m *commute.Month) *float64 { return &m.Krank }},
-	{"bike", "Velo", func(m *commute.Month) *float64 { return &m.Bike }},
-	{"car_train", "Auto/Zug", func(m *commute.Month) *float64 { return &m.CarTrain }},
-	{"ho", "Homeoffice", func(m *commute.Month) *float64 { return &m.HomeOffice }},
+	{"workdays", "Arbeitstage", "Arb.", func(m *commute.Month) *float64 { return &m.Workdays }},
+	{"holidays", "Urlaub", "Url.", func(m *commute.Month) *float64 { return &m.Holidays }},
+	{"kurs", "Kurs", "Kurs", func(m *commute.Month) *float64 { return &m.Kurs }},
+	{"kompensation", "Kompensation", "Komp.", func(m *commute.Month) *float64 { return &m.Kompensation }},
+	{"unfall", "Unfall", "Unf.", func(m *commute.Month) *float64 { return &m.Unfall }},
+	{"krank", "Krank", "Krank", func(m *commute.Month) *float64 { return &m.Krank }},
+	{"bike", "Velo", "Velo", func(m *commute.Month) *float64 { return &m.Bike }},
+	{"car_train", "Auto/Zug", "A/Z", func(m *commute.Month) *float64 { return &m.CarTrain }},
+	{"ho", "Homeoffice", "HO", func(m *commute.Month) *float64 { return &m.HomeOffice }},
 }
 
 var monthShort = [...]string{"Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"}
 
 type awRow struct {
-	Key, Label string
-	Values     []float64 // 12 months
-	Total      float64
+	Key, Label, Short string
+	Values            []float64 // 12 months
+	Total             float64
 }
 
 type awPerson struct {
@@ -67,6 +68,8 @@ type awData struct {
 	Y       commute.Year
 	IsNew   bool
 	Statute [2]float64
+	Month   int      // month shown first on phones (0-based)
+	Checked [12]bool // accounted days equal workdays, per month
 }
 
 // awErr shows 404 for an unknown or unreadable year, else fails.
@@ -106,7 +109,7 @@ func (d *awData) setYear(y commute.Year) {
 	v := commute.Compute(y)
 	d.View = &v
 	for _, row := range awRows {
-		ar := awRow{Key: row.Key, Label: row.Label}
+		ar := awRow{Key: row.Key, Label: row.Label, Short: row.Short}
 		for i := range y.Months {
 			ar.Values = append(ar.Values, *row.get(&y.Months[i]))
 		}
@@ -164,18 +167,27 @@ func (s *Server) awForm(w http.ResponseWriter, r *http.Request, status int, y co
 	low, high := commute.StatutoryRates(y.Year)
 	rows := make([]awRow, 0, len(awRows))
 	for _, row := range awRows {
-		ar := awRow{Key: row.Key, Label: row.Label}
+		ar := awRow{Key: row.Key, Label: row.Label, Short: row.Short}
 		for i := range y.Months {
 			ar.Values = append(ar.Values, *row.get(&y.Months[i]))
 		}
 		rows = append(rows, ar)
+	}
+	now := time.Now().In(s.Location)
+	month := 0
+	if y.Year == now.Year() {
+		month = int(now.Month()) - 1
+	}
+	checked := [12]bool{}
+	for i, d := range commute.Compute(y).Derived {
+		checked[i] = d.Check
 	}
 	title := "Neues Jahr"
 	if !isNew {
 		title = fmt.Sprintf("%d bearbeiten", y.Year)
 	}
 	s.render(w, r, status, "arbeitswege/form", Page{Title: title, Module: account.Arbeitswege, Error: errMsg,
-		Data: awData{Y: y, IsNew: isNew, Rows: rows, Months: monthShort[:], Statute: [2]float64{low, high}}})
+		Data: awData{Y: y, IsNew: isNew, Rows: rows, Months: monthShort[:], Statute: [2]float64{low, high}, Month: month, Checked: checked}})
 }
 
 // awParse reads the year form strictly; problems are listed in German.

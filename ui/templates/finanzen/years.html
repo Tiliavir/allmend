@@ -15,7 +15,7 @@
 <div class="table-wrap"><table>
 <thead><tr><th scope="col">Jahr</th><th scope="col">Währung</th><th scope="col" class="num">Einkommen</th><th scope="col" class="num">Steuern</th><th scope="col" class="num">PK</th><th scope="col" class="num">Barmittel</th><th scope="col" class="num">Bauspar</th><th scope="col" class="num">Aktien</th><th scope="col" class="num">Fonds</th><th scope="col" class="num">Grundstück</th><th scope="col" class="num">Gesamt</th></tr></thead>
 <tbody>{{range $d.Years}}<tr>
-<td><a href="/finanzen/verlauf/{{.Year.Year}}">{{.Year.Year}}</a></td><td>{{.Currency}}</td>
+<th scope="row"><a href="/finanzen/verlauf/{{.Year.Year}}">{{.Year.Year}}</a></th><td>{{.Currency}}</td>
 <td class="num">{{whole .IncomeCents .Currency}}</td><td class="num">{{whole .TaxCents .Currency}}</td><td class="num">{{whole .PensionCents .Currency}}</td>
 <td class="num">{{whole .CashCents .Currency}}</td><td class="num">{{whole .BausparCents .Currency}}</td><td class="num">{{whole .StocksCents .Currency}}</td>
 <td class="num">{{whole .FundsCents .Currency}}</td><td class="num">{{whole .RealEstateCents .Currency}}</td><td class="num"><strong>{{whole .TotalCents .Currency}}</strong></td>
