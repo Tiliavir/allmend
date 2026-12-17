@@ -315,6 +315,8 @@ abbr.lbl-short { text-decoration: none; }
   grid-auto-flow: column; gap: 6px; font-variant-numeric: tabular-nums;
 }
 .aw-head, .aw-month, .aw-month label { display: contents; }
+.aw-month { border: 0; margin: 0; padding: 0; min-width: 0; }
+.aw-mh { padding: 0; }
 .aw-head span, .aw-mh { font-size: 13px; color: var(--muted); font-weight: 600; align-self: center; }
 .aw-mh { text-align: right; }
 .aw-head span + span { font-size: 14px; color: var(--text); padding-right: 8px; }
