@@ -67,6 +67,9 @@ npm ci && npx playwright test   # browser tests (installed Chrome)
 npx biome check --write         # format + lint JS/TS (part of make lint)
 ```
 
+SonarCloud: organization `tiliavir`, project `Tiliavir_allmend` (the MCP tools
+need both; pass the PR number as `pullRequest`).
+
 ## Adding a module
 
 1. `internal/<module>`: types, service, repository interface; its data
