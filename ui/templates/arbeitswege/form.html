@@ -30,7 +30,7 @@
 </div>
 <div class="actions"><button class="button" type="submit">Speichern</button></div>
 </form>
-<form id="aw-monat" hidden></form>
+<form id="aw-monat" hidden><button type="submit" disabled>Monat</button></form>
 {{if not $d.IsNew}}<details class="card">
 <summary>Jahr löschen</summary>
 <form class="stack" method="post" action="/arbeitswege/{{$d.Y.Year}}/loeschen">
