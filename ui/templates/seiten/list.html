@@ -4,7 +4,7 @@
 {{template "seitenknoten" dict "Nodes" .Data.Tree "Top" true}}
 <p class="muted small">Zum Umsortieren eine Zeile ziehen – auf eine Zeile fallen lassen macht sie zur Unterseite. Auf dem Handy erst gedrückt halten. Ohne Maus: „Verschieben“ auf der Seite.</p>
 </div>
-<form id="verschieben" method="post" action="/seiten" hidden><input type="hidden" name="ziel" value=""><input type="hidden" name="zurueck" value="liste"></form>
+<form id="verschieben" method="post" action="/seiten" hidden><input type="hidden" name="ziel" value=""><input type="hidden" name="zurueck" value="liste"><button type="submit" hidden>Verschieben</button></form>
 {{else}}<p class="muted">Noch keine Seiten. Leg die erste an – zum Beispiel eine Einkaufsliste mit <code>- [ ] Milch</code>.</p>{{end}}
 {{end}}
 {{define "seitenknoten"}}<ul{{if .Top}} class="baum" id="seitenbaum"{{end}}>

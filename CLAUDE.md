@@ -59,13 +59,16 @@ Layer rules are enforced by `internal/archtest`.
 
 ```sh
 make vendor     # front-end libraries into ui/static/vendor (Node; not in git)
-make check      # lint + test + W3C validation (as CI)
+make check      # lint + test + W3C validation + html-validate (as CI)
 make run        # local server on :8080 (needs ALLMEND_ADMIN_PASSWORD_HASH)
 make demo       # static demo site in .cache/demo
 go run ./cmd/allmend migrate --dry-run
 npm ci && npx playwright test   # browser tests (installed Chrome)
 npx biome check --write         # format + lint JS/TS (part of make lint)
 ```
+
+SonarCloud: organization `tiliavir`, project `Tiliavir_allmend` (the MCP tools
+need both; pass the PR number as `pullRequest`).
 
 ## Adding a module
 

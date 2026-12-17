@@ -6,9 +6,8 @@ const safe = /^[A-Za-z0-9_.-]*$/;
 function notice() {
   const main = document.querySelector("main");
   if (!main || main.querySelector(".demo-notice")) return;
-  const p = document.createElement("p");
+  const p = document.createElement("output");
   p.className = "flash demo-notice";
-  p.setAttribute("role", "status");
   p.textContent = "Das ist die Demo: Änderungen werden nicht gespeichert.";
   main.prepend(p);
   p.scrollIntoView({ block: "nearest" });

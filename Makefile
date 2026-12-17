@@ -49,7 +49,8 @@ demo: $(VENDOR)
 	go run ./cmd/allmend demo .cache/demo
 	@echo "preview: cd .cache/demo && python3 -m http.server"
 
-# W3C validation of all rendered pages and the CSS (needs Java; vnu.jar from npm).
+# W3C validation of all rendered pages and the CSS (needs Java; vnu.jar from npm),
+# then html-validate on the same pages.
 VNU := .cache/vnu.jar
 $(VNU):
 	mkdir -p .cache && cd .cache && npm pack vnu-jar@26.11.4 --silent && tar xzf vnu-jar-*.tgz && cp package/build/dist/vnu.jar vnu.jar
@@ -59,3 +60,4 @@ validate: $(VNU) $(VENDOR)
 	rm -rf .cache/demo && go run ./cmd/allmend demo .cache/demo
 	java -jar $(VNU) --also-check-css --also-check-svg .cache/html ui/static/*.css ui/static/*.svg
 	java -jar $(VNU) --skip-non-html .cache/demo
+	npm run lint:html   # html-validate (.htmlvalidate.json): accessibility and HTML rules beyond W3C (needs npm ci)

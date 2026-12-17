@@ -68,8 +68,11 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: tools/vendor/package-lock.json
+          cache-dependency-path: |
+            tools/vendor/package-lock.json
+            package-lock.json
       - run: make vendor
+      - run: npm ci --ignore-scripts
       - run: make validate
 
   e2e:
