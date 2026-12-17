@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "lint:js": "biome ci",
+    "lint:html": "html-validate .cache/html .cache/demo",
     "e2e": "playwright test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@playwright/test": "1.65.2"
+    "@playwright/test": "1.65.2",
+    "html-validate": "11.29.0"
   }
 }

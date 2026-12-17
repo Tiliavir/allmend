@@ -59,7 +59,7 @@ Layer rules are enforced by `internal/archtest`.
 
 ```sh
 make vendor     # front-end libraries into ui/static/vendor (Node; not in git)
-make check      # lint + test + W3C validation (as CI)
+make check      # lint + test + W3C validation + html-validate (as CI)
 make run        # local server on :8080 (needs ALLMEND_ADMIN_PASSWORD_HASH)
 make demo       # static demo site in .cache/demo
 go run ./cmd/allmend migrate --dry-run

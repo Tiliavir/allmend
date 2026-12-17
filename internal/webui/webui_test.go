@@ -1061,12 +1061,12 @@ func TestVeloPrivate(t *testing.T) {
 func fleetForm(ships []schiffe.Ship) url.Values {
 	v := url.Values{}
 	for _, s := range ships {
-		v.Add("start", schiffe.Coord(s.X, s.Y))
+		v.Add("start[]", schiffe.Coord(s.X, s.Y))
 		d := "v"
 		if s.Horizontal {
 			d = "h"
 		}
-		v.Add("richtung", d)
+		v.Add("richtung[]", d)
 	}
 	return v
 }
@@ -1105,7 +1105,7 @@ func TestSchiffe(t *testing.T) {
 		{Size: 3, X: 0, Y: 4, Horizontal: true}, {Size: 3, X: 4, Y: 4, Horizontal: true}, {Size: 3, X: 8, Y: 4},
 		{Size: 2, X: 0, Y: 6, Horizontal: true}, {Size: 2, X: 3, Y: 6, Horizontal: true}, {Size: 2, X: 0, Y: 8, Horizontal: true}, {Size: 2, X: 3, Y: 8, Horizontal: true}}
 	bad := fleetForm(fleet)
-	bad.Set("start", "A1")
+	bad.Set("start[]", "A1")
 	if r := e.post(lou, gamePath+"/aufstellung", bad); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("overlapping fleet: %d", r.StatusCode)
 	}
@@ -1162,7 +1162,7 @@ func TestSchiffeMines(t *testing.T) {
 	lou, _ := login("lou@example.org")
 	r := e.post(lou, "/schiffe", url.Values{"gegner": {kimID}, "variante": {"seeminen"}, "wasser": {"1"}})
 	gamePath := strings.SplitN(r.Header.Get("Location"), "?", 2)[0]
-	if _, body := e.get(lou, gamePath); strings.Count(body, `name="mine"`) != 3 || !strings.Contains(body, `class="sea setup"`) {
+	if _, body := e.get(lou, gamePath); strings.Count(body, `name="mine[]"`) != 3 || !strings.Contains(body, `class="sea setup"`) {
 		t.Fatal("setup form without three mines or setup board")
 	}
 	c := &minesCase{e: e, kim: kim, lou: lou, gamePath: gamePath}
@@ -1189,12 +1189,12 @@ func (c *minesCase) setup(t *testing.T) url.Values {
 	if r := c.e.post(c.lou, c.gamePath+"/aufstellung", form); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("fleet without mines: %d", r.StatusCode)
 	}
-	form["mine"] = []string{"H10", "J10", "A1"}
+	form["mine[]"] = []string{"H10", "J10", "A1"}
 	r, body := c.e.postBody(c.lou, c.gamePath+"/aufstellung", form)
-	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "überlappen bei A1") || !strings.Contains(body, `name="mine" value="A1"`) {
-		t.Errorf("mine on a ship: %d, entered setup kept: %v", r.StatusCode, strings.Contains(body, `name="mine" value="A1"`))
+	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "überlappen bei A1") || !strings.Contains(body, `name="mine[]" value="A1"`) {
+		t.Errorf("mine on a ship: %d, entered setup kept: %v", r.StatusCode, strings.Contains(body, `name="mine[]" value="A1"`))
 	}
-	form["mine"] = []string{"H10", "J10", "J1"}
+	form["mine[]"] = []string{"H10", "J10", "J1"}
 	return form
 }
 

@@ -13,10 +13,10 @@
 <p class="muted small">Startfeld ist das obere bzw. linke Ende.</p>
 <table class="fleet"><thead><tr><th scope="col">{{if $d.Mines}}Schiff / Mine{{else}}Schiff{{end}}</th><th scope="col">Start</th><th scope="col">Richtung</th></tr></thead><tbody>
 {{range $i, $s := $d.Proposal}}<tr><th scope="row">{{$s.Name}} ({{$s.Size}})</th>
-<td><input type="text" name="start" data-size="{{$s.Size}}" value="{{$s.Start}}" required maxlength="3" pattern="[A-La-l][0-9]{1,2}" aria-label="{{$s.Name}} {{$i}} Startfeld"></td>
-<td><select name="richtung" aria-label="{{$s.Name}} {{$i}} Richtung"><option value="h"{{if $s.Horizontal}} selected{{end}}>waagerecht</option><option value="v"{{if not $s.Horizontal}} selected{{end}}>senkrecht</option></select></td></tr>
+<td><input type="text" name="start[]" data-size="{{$s.Size}}" value="{{$s.Start}}" required maxlength="3" pattern="[A-La-l][0-9]{1,2}" aria-label="{{$s.Name}} {{$i}} Startfeld"></td>
+<td><select name="richtung[]" aria-label="{{$s.Name}} {{$i}} Richtung"><option value="h"{{if $s.Horizontal}} selected{{end}}>waagerecht</option><option value="v"{{if not $s.Horizontal}} selected{{end}}>senkrecht</option></select></td></tr>
 {{end}}{{range $i, $m := $d.ProposalMines}}<tr><th scope="row">Seemine</th>
-<td><input type="text" name="mine" value="{{$m}}" required maxlength="3" pattern="[A-La-l][0-9]{1,2}" aria-label="Seemine {{$i}} Feld"></td><td></td></tr>
+<td><input type="text" name="mine[]" value="{{$m}}" required maxlength="3" pattern="[A-La-l][0-9]{1,2}" aria-label="Seemine {{$i}} Feld"></td><td></td></tr>
 {{end}}</tbody></table>
 </details>
 <div class="actions"><button class="button" type="submit">So aufstellen</button><a class="button secondary" href="/schiffe/{{$d.Game.ID}}">Neu würfeln</a></div>
@@ -27,13 +27,13 @@
 <div class="game">
 <section class="card" aria-labelledby="ziel">
 <h2 id="ziel">Meer von {{$d.Opponent}}</h2>
-<form method="post" action="/schiffe/{{$d.Game.ID}}/schuss">
+{{if $d.MyTurn}}<form method="post" action="/schiffe/{{$d.Game.ID}}/schuss">
 {{if $d.Gunners}}<fieldset class="gunners"><legend>Feuern mit</legend>
 {{range $d.Gunners}}<label class="check"><input type="radio" name="schiff" value="{{.Index}}"{{if .Checked}} checked{{end}} required>{{.Label}}</label>
 {{end}}</fieldset>{{end}}
 {{template "target" dict "B" $d.Target "Salvo" $d.Salvo}}
-{{if and $d.MyTurn $d.Salvo}}<div class="actions" data-shots="{{$d.Shots}}"><button class="button" type="submit">Salve abfeuern</button></div>{{end}}
-</form>
+{{if $d.Salvo}}<div class="actions" data-shots="{{$d.Shots}}"><button class="button" type="submit">Salve abfeuern</button></div>{{end}}
+</form>{{else}}{{template "target" dict "B" $d.Target "Salvo" $d.Salvo}}{{end}}
 </section>
 <section class="card" aria-labelledby="eigen">
 <h2 id="eigen">Dein Meer</h2>

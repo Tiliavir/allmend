@@ -425,10 +425,10 @@ func (s *Server) schiffePlace(w http.ResponseWriter, r *http.Request, a account.
 		s.fail(w, r, err)
 		return
 	}
-	ships, err := schiffe.ParseFleet(r.PostForm["start"], r.PostForm["richtung"], g.Variant.Size())
+	ships, err := schiffe.ParseFleet(r.PostForm["start[]"], r.PostForm["richtung[]"], g.Variant.Size())
 	var mines [][2]int
 	if err == nil {
-		mines, err = schiffe.ParseMines(r.PostForm["mine"], g.Variant.Mines(), g.Variant.Size())
+		mines, err = schiffe.ParseMines(r.PostForm["mine[]"], g.Variant.Mines(), g.Variant.Size())
 	}
 	if err == nil {
 		g, err = s.Schiffe.Place(r.Context(), a, id, ships, mines)

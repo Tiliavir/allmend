@@ -49,10 +49,10 @@ if (sea && setupForm) {
   const coord = (x, y) => String.fromCodePoint(65 + x) + (y + 1);
 
   // Objects in form order: ships (start + direction), then mines.
-  const starts = [...setupForm.querySelectorAll("input[name=start]")];
-  const dirs = [...setupForm.querySelectorAll("select[name=richtung]")];
+  const starts = [...setupForm.querySelectorAll("input[name='start[]']")];
+  const dirs = [...setupForm.querySelectorAll("select[name='richtung[]']")];
   const objs = starts.map((input, i) => ({ size: Number(input.dataset.size), input, dir: dirs[i] }));
-  for (const input of setupForm.querySelectorAll("input[name=mine]")) {
+  for (const input of setupForm.querySelectorAll("input[name='mine[]']")) {
     objs.push({ size: 1, input, dir: null });
   }
   const pos = (o) => {
