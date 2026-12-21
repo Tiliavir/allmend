@@ -9,7 +9,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.1",
     "html-validate": "11.29.0"
   }
 }
